@@ -1,0 +1,104 @@
+'use strict';
+// 문서 적재, 문서 권한, 문서 검색 설정. 공통 도구(h, put, api ...)는 app.js 에 있다
+const docRoles = v => v.split(/[,\n]/).map(x => x.trim()).filter(Boolean);
+const docText = t => t.replace(/!\[[^\]]*\]\(\/doc-image\/[^)]*\)/g, '').trim();
+const docResults = (title, list) => card(title, table(['상태', '문서', '내용'], list.map(r => [badge(r.status), r.name,
+  h('td', {}, r.error || (r.chunks == null ? '' : `조각 ${r.chunks}개, 이미지 ${r.images}개${r.skipped ? `, 뺀 이미지 ${r.skipped}개` : ''}${r.replaced ? '. 예전 내용을 교체했습니다' : ''}`), (r.notes || []).map(n => h('div', { class: 'quote' }, n)))])));
+function dlsBox(d, changed) {                 // 문서 단위 권한이 실제로 켜져 있는지 확인
+  const o = h('div');
+  const draw = s => put(o, s ? msg(s.on ? 'ok' : 'warn', s.on ? '문서 단위 권한이 적용되고 있습니다. 볼 수 없는 역할로 넣은 확인용 문서가 검색되지 않았습니다.'
+    : '문서 단위 권한이 적용되지 않습니다. 볼 수 없어야 할 확인용 문서가 검색되었습니다. OpenSearch 에 Ranger 플러그인이 켜져 있는지, 앱 계정이 관리 계정(admin 등)은 아닌지 확인하세요.')
+    : msg('warn', '문서 단위 권한이 켜져 있는지 아직 확인하지 않았습니다.'));
+  draw(d.dls);
+  return h('div', {}, o, h('div', { style: 'margin-top:8px' }, btn('권한 적용 확인', async () => { d.dls = await api('docs/check', {}); draw(d.dls); if (changed) changed(); }, { box: o })));
+}
+
+async function pageDocs(box) {
+  const d = await api('docs'), st = S.stage.docs = S.stage.docs || { stage: '', files: [] };
+  const list = h('div'), note = h('div', { style: 'margin-top:10px' }), step2 = h('div'), step3 = h('div'), out = h('div');
+  const send = async fs => {
+    if (!fs.length) return;
+    const f = new FormData(); f.append('stage', st.stage); for (const x of fs) f.append('files', x, x.name);
+    put(note, h('div', { class: 'msg job' }, h('span', { class: 'spin' }), `${fs.length}개 문서 올리는 중`));
+    const r = await api('docs/stage', f); st.stage = r.stage; st.files = r.files; put(step2); put(step3); put(out); draw();
+    put(note, r.skipped.length ? msg('warn', `지원하지 않는 파일은 뺐습니다: ${r.skipped.slice(0, 10).join(', ')}${r.skipped.some(n => /\.hwp$/i.test(n)) ? '. 한글 문서는 HWPX 로 저장해 올려 주세요.' : ''}`) : null);
+  };
+  const draw = () => put(list, st.files.length ? table(['문서', '크기', ''], st.files.map(f => [f.name, size(f.size), h('td', { style: 'text-align:right' }, btn('빼기', async () => { const r = await api('stage/remove', { stage: st.stage, id: f.id }); st.files = r.files; put(step2); put(step3); draw(); }, { cls: 'sm' }))])) : null,
+    st.files.length ? h('div', { class: 'row', style: 'margin-top:12px' }, field('조각 크기 (글자)', csize), field('겹침 (글자)', cover), btn('내용 확인', inspect, { cls: 'pri', box: step2 })) : null);
+  const stale = () => { put(step2); put(step3); };
+  const csize = h('input', { type: 'number', value: 500, min: 100, max: 4000, step: 50, onchange: stale }), cover = h('input', { type: 'number', value: 80, min: 0, max: 2000, step: 10, onchange: stale });
+  const inp = h('input', { type: 'file', hidden: true, multiple: true, accept: d.ext.map(x => '.' + x).join(','), onchange: e => { const fs = [...e.target.files]; e.target.value = ''; send(fs).catch(x => fail(note, x)); } });
+  const drop = h('div', { class: 'drop', ondragover: e => { e.preventDefault(); drop.classList.add('over'); }, ondragleave: () => drop.classList.remove('over'), ondrop: e => { e.preventDefault(); drop.classList.remove('over'); send([...e.dataTransfer.files]).catch(x => fail(note, x)); } },
+    h('div', { style: 'margin-bottom:8px' }, '문서를 여기에 끌어 놓으세요 (PDF, Word, PowerPoint, 한글 HWPX, TXT, MD)'), inp, btn('문서 선택', () => inp.click()));
+  put(box, h('p', { class: 'lead' }, '문서의 글과 이미지를 꺼내 검색할 수 있게 저장하고, 문서마다 볼 수 있는 역할을 붙입니다.'),
+    d.ready ? null : h('div', { class: 'msg warn' }, 'OpenSearch 와 임베딩 연결이 아직 없습니다. ', btn('연결 설정', () => go('admin', 'docs'), { cls: 'sm' })), card('1. 문서', [drop, note, list]), step2, step3, out);
+  draw();
+
+  async function inspect() {
+    put(step3); put(out);
+    const r = await runJob(api('docs/inspect', { stage: st.stage, size: csize.value, overlap: cover.value }), step2), good = r.files.filter(f => !f.error);
+    put(step2, card('2. 내용 확인', [table(['상태', '문서', '쪽', '글자', '조각', '이미지', '내용'], r.files.map(f => [badge(f.error ? '오류' : f.notes.length ? '확인 필요' : '준비됨'), f.name, num(f.pages), num(f.chars), num(f.chunks), num(f.images),
+      h('td', {}, f.error, (f.notes || []).map(n => h('div', {}, n)), f.skipped ? h('div', { class: 'quote' }, `작거나 반복되거나 읽을 수 없는 이미지 ${f.skipped}개는 뺐습니다`) : null)])),
+      good.map(f => more(`${f.name} 미리 보기`, f.thumbs.length ? h('div', { class: 'thumbs' }, f.thumbs.map((t, i) => h('img', { src: t, alt: `${f.name} 이미지 ${i + 1}` }))) : null,
+        table(['쪽', '조각', '이미지'], f.sample.map(c => [num(c.page), h('td', { class: 'chunk' }, c.text), num(c.images)]))))]));
+    if (good.length) access(good);
+  }
+
+  function access(good) {
+    const names = Object.keys(d.classes), roleBox = h('div', { class: 'who2' }), idx = text(d.indexes[0] || 'docs_main', { list: 'docidx' }), cls = sel({ '': '(선택)', ...Object.fromEntries(names.map(n => [n, n])) }, '', show);
+    const cap = check('이미지 설명 만들기 (LLM 이 이미지를 읽어 검색에 넣음, 시간이 더 걸림)', false), agree = check('문서 권한이 적용되지 않는 상태로 넣는 데 동의합니다', false, () => show()), dup = good.filter(f => d.docs.some(x => x.name === f.name));
+    const run = btn(`문서 ${good.length}개 저장`, async () => {
+      const r = await runJob(api('docs/load', { stage: st.stage, files: good.map(f => f.id), index: idx.value.trim(), classification: cls.value, size: csize.value, overlap: cover.value, caption: cap.input.checked, confirm: agree.input.checked }), out);
+      put(step3); put(out, docResults('저장 결과', r.results), h('div', { class: 'next' }, btn('다음: 문서 권한 확인', () => go('perm', 'docs'), { cls: 'pri' }))); Object.assign(d, await api('docs'));
+    }, { cls: 'pri', box: out });
+    function show() {
+      const on = d.dls && d.dls.on, r = d.classes[cls.value] || []; agree.hidden = !!on;
+      put(roleBox, !cls.value ? '등급을 고르면 볼 수 있는 역할이 정해집니다.' : r.length ? ['볼 수 있는 역할: ', r.map(x => h('span', { class: 'tag' }, x))] : [h('span', { class: 'tag bad' }, '역할 없음'), ' 이 등급에 연결된 역할이 없어 저장할 수 없습니다. ', btn('역할 연결', () => go('perm', 'docs'), { cls: 'sm' })]);
+      run.disabled = !r.length || !(on || agree.input.checked);
+    }
+    put(step3, card('3. 권한과 저장', [dlsBox(d, show), h('div', { class: 'row', style: 'margin-top:14px' }, field('문서 등급', cls), field('저장할 인덱스', h('span', {}, idx, h('datalist', { id: 'docidx' }, d.indexes.map(x => h('option', { value: x }))))), cap), roleBox,
+      dup.length ? msg('', `같은 이름의 문서는 같은 인덱스에 넣으면 교체합니다: ${dup.map(f => f.name).join(', ')}`) : null, h('div', { class: 'next' }, agree, run)]));
+    show();
+  }
+}
+
+async function pageDocAccess(box) {
+  const d = await api('docs'), out = h('div'), picked = new Set(), err = h('div'), dl = h('datalist', { id: 'docroles' }), hint = h('p', { class: 'lead', style: 'margin:8px 0 0' });
+  const again = () => go('perm', 'docs');
+  // 등급별 역할
+  const rows = Object.entries(d.classes).map(([name, roles]) => ({ name: text(name, { 'aria-label': '등급 이름' }), roles: text(roles.join(', '), { 'aria-label': name + ' 역할', placeholder: '역할을 쉼표로 구분', list: 'docroles' }) }));
+  const cbox = h('div'), drawC = () => put(cbox, table(['등급', '볼 수 있는 Ranger 역할', ''], rows.map(r => [r.name, h('td', { style: 'width:60%' }, r.roles), h('td', { style: 'text-align:right' }, btn('빼기', () => { rows.splice(rows.indexOf(r), 1); drawC(); }, { cls: 'sm' }))])));
+  drawC();
+  api('docs/roles').then(r => { put(dl, r.roles.map(x => h('option', { value: x }))); put(hint, r.error ? '지금 계정으로는 Ranger 역할 목록을 볼 수 없어 이름이 맞는지 확인하지 못합니다. Ranger 의 역할 이름과 똑같이 적어 주세요.' : `Ranger 역할 ${r.roles.length}개 중에서 고를 수 있습니다.`); }).catch(() => {});
+  const classes = card('1. 등급별 역할', [cbox, dl, hint, err, h('div', { class: 'next' }, btn('등급 추가', () => { rows.push({ name: text('', { 'aria-label': '등급 이름' }), roles: text('', { 'aria-label': '새 등급 역할', list: 'docroles' }) }); drawC(); }), btn('저장', async () => { await api('docs/classes', { classes: rows.map(r => ({ name: r.name.value, roles: docRoles(r.roles.value) })) }); toast('저장했습니다. 이미 넣은 문서에는 아래에서 적용하세요'); again(); }, { cls: 'pri', box: err }))]);
+  // 문서 목록
+  const cls = sel(Object.keys(d.classes), Object.keys(d.classes)[0]), act = h('div', { class: 'row', style: 'margin-top:12px' });
+  const need = () => { if (!picked.size) throw new Error('문서를 고르세요.'); return [...picked]; };
+  const finish = async (p, t) => { const r = await runJob(p, out), fresh = await api('docs'); d.docs = fresh.docs; picked.clear(); drawD(); put(out, docResults(t, r.results)); };
+  add(act, [field('바꿀 등급', cls), btn('고른 문서에 적용', () => finish(api('docs/access', { ids: need(), classification: cls.value }), '권한 변경 결과'), { cls: 'pri', box: out }), btn('고른 문서 지우기', () => {
+    const ids = need(), e = h('div'), dlg = dialog('문서 지우기', h('div', {}, `문서 ${ids.length}개의 글과 이미지를 검색에서 지웁니다. 되돌릴 수 없으며 다시 쓰려면 문서를 새로 넣어야 합니다.`), e, h('div', { class: 'next' }, btn('취소', () => dlg.close()), btn('지우기', async () => { dlg.close(); await finish(api('docs/delete', { ids }), '지운 결과').catch(x => fail(out, x)); }, { cls: 'pri' }))); })]);
+  const dbox = h('div'), same = x => { const now = d.classes[x.classification]; return now && now.slice().sort().join() === x.roles.slice().sort().join(); };
+  const drawD = () => put(dbox, d.docs.length ? table(['', '상태', '문서', '등급', '볼 수 있는 역할', '조각', '이미지', '인덱스', '넣은 때'], d.docs.map(x => [h('input', { type: 'checkbox', 'aria-label': x.name + ' 선택', onchange: e => e.target.checked ? picked.add(x.id) : picked.delete(x.id) }),
+    badge(x.state === 'ok' ? '완료' : '확인 필요'), x.name, x.classification, h('td', {}, x.roles.map(r => h('span', { class: 'tag' }, r)), same(x) ? null : h('div', { class: 'quote' }, '등급의 역할이 바뀌었습니다. 다시 적용하세요.')), num(x.chunks), num(x.images), x.index, new Date(x.at * 1000).toLocaleString('ko-KR', { dateStyle: 'short', timeStyle: 'short' })])) : h('div', { class: 'empty' }, '아직 넣은 문서가 없습니다.', h('div', { style: 'margin-top:10px' }, btn('문서 적재로 이동', () => go('load', 'docs')))), d.docs.length ? act : null);
+  drawD();
+  // 확인
+  const q = text('', { placeholder: '예: 출금 접수 마감 시간', onkeydown: e => e.key === 'Enter' && find.click() }), idx = sel(d.indexes.length ? d.indexes : ['docs_main'], d.indexes[0]), as = sel({ '': '앱 계정 그대로', ...Object.fromEntries([...new Set(Object.values(d.classes).flat())].map(r => [r, r + ' 역할이라고 가정'])) }, ''), res = h('div', { style: 'margin-top:12px' });
+  const find = btn('검색', async () => {
+    put(res, h('span', { class: 'spin' })); const r = await api('docs/search', { index: idx.value, q: q.value, roles: as.value ? [as.value] : [] });
+    put(res, as.value ? msg('', `저장된 권한 값으로 '${as.value}' 역할이 보게 될 결과를 계산했습니다. 실제 사용자로 접속한 결과는 아닙니다.`) : null, r.hits.length ? r.hits.map(x => h('div', { class: 'hit' }, h('div', { class: 'ht' }, h('b', {}, x.doc_name + (x.page ? ` ${x.page}쪽` : '')), h('span', { class: 'tag' }, x.classification), x.ranger_role.map(t => h('span', { class: 'tag' }, t)), h('small', {}, `점수 ${x.score}`)),
+      h('div', { class: 'chunk' }, docText(x.text)), x.images.length ? h('div', { class: 'thumbs' }, x.images.map(m => h('a', { href: '.' + m.url, target: '_blank', rel: 'noopener' }, h('img', { src: '.' + m.url, alt: m.caption || x.doc_name + ' 이미지', loading: 'lazy' })))) : null)) : h('div', { class: 'empty' }, '볼 수 있는 결과가 없습니다.'));
+  }, { cls: 'pri', box: res });
+  put(box, h('p', { class: 'lead' }, '문서마다 볼 수 있는 Ranger 역할을 정합니다. 역할을 바꿔도 임베딩은 다시 하지 않습니다.'), classes, card('2. 문서', [dbox]), out,
+    card('3. 권한 확인', [dlsBox(d), h('div', { class: 'row', style: 'margin-top:14px' }, field('찾을 내용', q, true), field('인덱스', idx), field('누구로', as), find), res]));
+}
+
+function docsSettings(d, ro, form, tester) {
+  const s = d.settings, st = d.docs_status, err = h('div'), secret = () => h('input', { type: 'password', autocomplete: 'off', disabled: ro }), has = x => x ? `지금 값: ${x}. 바꿀 때만 입력하세요.` : '아직 없습니다.';
+  const line = (l, i, help) => h('label', { class: 'line' }, h('span', {}, l), h('span', {}, i, h('small', {}, help))), pw = secret(), tok = secret(), et = secret(), a = s.docs.auth;
+  const keep = async () => { const v = [['docs:password', pw], ['docs:token', tok], ['docs:embed_token', et]].filter(([, i]) => i.value.trim()); if (!v.length) throw new Error('값을 입력하세요.'); for (const [k, i] of v) await api('secret', { key: k, value: i.value }); toast('입력한 값을 적용했습니다'); go('admin', 'docs'); };
+  return [card('OpenSearch 연결', form('docs', [['url', 'OpenSearch 주소', { ph: 'https://호스트:9200', help: 'Knox 를 거치면 https://knox:8443/gateway/cdp-proxy-token/opensearch 처럼 적습니다.' }], ['auth', '인증 방식', { opts: st.auths, help: '바꾼 뒤 저장하면 아래 입력란이 바뀝니다.' }], ...(a === 'basic' ? [['user', '아이디']] : [])])),
+    card('임베딩 모델', form('docs', [['embed_url', '엔드포인트 주소', { ph: 'https://.../v1' }], ['embed_model', '모델 ID', { help: '한 인덱스에는 한 모델만 씁니다. 모델을 바꾸면 새 인덱스에 다시 넣어야 합니다.' }], ['embed_input', '입력 방식', { opts: st.inputs, help: '모델 설명에 맞춰 고르세요. 검색하는 쪽도 같은 방식이어야 합니다.' }]])),
+    card('인증 정보', h('div', { class: 'form' }, a === 'basic' ? line('OpenSearch 비밀번호', pw, has(st.password)) : null, a === 'knox' ? line('OpenSearch Knox 토큰', tok, has(st.token) + (st.exp ? ` 만료: ${new Date(st.exp * 1000).toLocaleString('ko-KR')}` : '')) : null,
+      line('임베딩 토큰', et, st.embed_token ? has(st.embed_token) : s.llm.auth === 'cdp' ? '비워 두면 LLM 의 CDP Access Key 를 함께 씁니다.' : '비워 두면 LLM 과 같은 서버일 때만 LLM 토큰을 씁니다.'), err, h('div', { class: 'next' }, btn('적용', keep, { cls: 'pri', box: err, disabled: ro })), h('p', { class: 'lead' }, '여기 입력한 값은 앱 메모리에만 있어 재시작하면 지워집니다.'))),
+    card('연결 확인', [tester('docs', 'OpenSearch 테스트'), tester('embed', '임베딩 테스트')])];
+}

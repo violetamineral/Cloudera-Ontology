@@ -1,0 +1,62 @@
+# Cloudera Ontology Manager
+
+적재 → 온톨로지 구성 → 권한 설정 → 온톨로지 그래프를 한 화면에서 이어서 하는 CAI Application 입니다 (Flask + HTML/CSS/JS).
+
+| 메뉴 | 하는 일 |
+|---|---|
+| 적재 | HDFS/Ozone 폴더에 데이터와 DDL 을 올리고 Impala Iceberg v2 테이블을 만듭니다 (일괄 / 단건) |
+| 온톨로지 구성 | 업무지시서와 정의서(docx, xlsx, md, txt)를 테이블·컬럼과 매핑해 Atlas 분류(태그), 용어, 테이블 관계를 제안하고, 확인한 것만 적용합니다 |
+| 권한 설정 | 적용한 태그로 Ranger 태그 정책(조회 허용 / 차단 / 마스킹)을 만듭니다 |
+| 온톨로지 그래프 | Atlas 에서 읽은 테이블을 관계와 리니지로 이어 보여 줍니다. 테이블을 누르면 컬럼, 태그, 용어, Ranger 정책, 리니지가 나옵니다. 관계를 등록·해제할 수 있습니다 |
+| 관리 | Impala, HDFS, Ozone, Atlas·Ranger, LLM 연결과 작업 기록 |
+
+## Atlas·Ranger 인증 방식 (관리 > 온톨로지 연결)
+
+- **Kerberos** (기본): 앱을 배포한 사람의 티켓으로 직접 접속합니다. Knox 가 필요 없습니다. `ADMIN_USERS` 에 적힌 사람만 쓸 수 있고, 감사 로그에는 배포자로 남습니다.
+- **아이디와 비밀번호**: 각자 자기 계정으로 직접 접속합니다. 비밀번호는 최대 8시간 동안 메모리에만 둡니다.
+- **Knox 토큰**: Knox 를 거치는 주소일 때 씁니다.
+
+## Excel 표를 바로 읽는 규칙
+
+제목 줄에 아래 이름이 있으면 LLM 없이 그대로 옮깁니다. 그 밖의 시트는 글로 보고 LLM 이 읽습니다.
+용어집(`용어`, `정의`) / 태그 매핑(`테이블`, `컬럼`, `태그`) / 권한 정의(`태그`, `권한`, `대상`, `마스킹방식`) / 관계(`테이블`, `컬럼`, `참조테이블`, `참조컬럼`, `관계명`)
+
+## 테이블 관계
+
+관계는 Atlas 컬럼에 `JOIN_KEY` 분류(속성 `refTable`, `refColumn`, `relationName`)로 저장합니다. 이름은 관리에서 바꿀 수 있고, 다른 분류라도 `refTable`, `refColumn` 속성이 있으면 그래프에 나옵니다. 한 번에 최대 150개 테이블을 그립니다.
+
+## 배포
+
+1. `ontology_manager/` 를 프로젝트 루트에 둡니다.
+2. New Application: Script `ontology_manager/run.py`, PBJ Workbench Python 3.10 이상, 2 vCPU / 4 GiB, 비로그인 접근 끔.
+3. 환경변수: `IMPALA_CONNECTION_NAME`, `ADMIN_USERS`(쉼표 구분). 나머지는 관리 화면에서 넣을 수 있습니다.
+
+## 권한
+
+- **적재와 연결 설정**: 앱을 배포한 사람의 Kerberos 권한으로 실행되므로 `ADMIN_USERS` 와 프로젝트 소유자만 할 수 있습니다.
+  둘 다 확인되지 않으면 앱을 열 수 있는 모두가 할 수 있으니 `ADMIN_USERS` 를 꼭 설정하세요.
+- **Atlas 와 Ranger**: 위의 인증 방식을 따릅니다. 토큰과 비밀번호는 파일에 저장하지 않습니다.
+- Ranger 정책을 만들려면 그 사용자에게 태그 서비스(`cm_tag`)의 정책 관리 권한이 있어야 합니다.
+
+## 환경변수 (선택)
+
+`ATLAS_URL` `RANGER_URL` `ATLAS_RANGER_AUTH`(kerberos, basic, knox) `RANGER_HIVE_SERVICE` `ATLAS_RELATION_TAG` `RANGER_TAG_SERVICE` `ATLAS_GLOSSARY` `KNOX_GATEWAY_URL` `KNOX_SSO_PATH` `KNOX_TOKEN_PATH` `CA_BUNDLE`
+`LLM_BASE_URL` `LLM_MODEL` `LLM_AUTH`(cdp, token) `CDP_ENDPOINT_URL` `CDP_ACCESS_KEY_ID` `CDP_PRIVATE_KEY` `LLM_API_KEY` `ALLOWED_DATABASES` `ALLOWED_HDFS_PATHS`
+`ALLOWED_OZONE_PATHS` `OZONE_SERVICE_ID` `LOCK_SETTINGS=1`(설정 변경 잠금) `MAX_UPLOAD_MB`(기본 2048)
+
+설정과 작업 기록은 `~/.ontology_manager/` 에 저장됩니다.
+
+## 테스트
+
+`pip install pytest && python -m pytest tests`. 가짜 HDFS, Impala, Atlas, Ranger, LLM 을 쓰므로 실제 클러스터의 권한과 API 버전 차이는 확인하지 못합니다.
+
+## 문서 적재와 문서 단위 권한
+
+PDF, Word, PowerPoint, 한글(HWPX), TXT, MD 의 글과 이미지를 꺼내 OpenSearch(Cloudera Semantic Search)에 임베딩과 함께 저장하고, 문서마다 볼 수 있는 Ranger 역할을 붙입니다. 앱 관리자(ADMIN_USERS, 프로젝트 소유자)만 씁니다.
+
+- 준비: 관리 > 문서 검색 에서 OpenSearch 와 임베딩 엔드포인트를 연결하고, 권한 설정 > 문서 권한 에서 등급별 역할을 정합니다.
+- 권한: 7.3.2 의 문서 단위 권한(Technical Preview)이 보는 `ranger_role` 필드에 역할을 저장합니다. 역할이 없는 문서는 모두에게 보이므로 저장하지 않습니다. 실제 차단은 OpenSearch 의 Ranger 플러그인이 하며, '권한 적용 확인' 으로 켜져 있는지 볼 수 있습니다.
+- 인덱스: `docs_이름` 에 본문 조각, `docs_이름_images` 에 이미지가 들어갑니다. 두 인덱스에 같은 역할을 저장합니다.
+- 이미지 링크: 조각의 `text` 끝에 `![문서명](/doc-image/인덱스/이미지ID)`, `images` 필드에 `{id, url, page, caption}` 이 들어갑니다. 상대 주소이므로 챗봇도 같은 경로를 두고, 묻는 사람의 권한으로 `_search`(ids) 를 불러 이미지를 돌려주면 됩니다. `GET /인덱스/_doc/ID` 는 문서 단위 권한이 걸리지 않으므로 쓰면 안 됩니다.
+- 원본 파일은 저장하지 않습니다. 넣은 문서의 이름, 역할, id 목록은 앱의 데이터 폴더 `documents.json` 에 있으며, 역할 변경과 삭제에 필요하므로 지우지 마세요.
+- 환경변수(선택): OPENSEARCH_URL, OPENSEARCH_AUTH(kerberos/basic/knox), OPENSEARCH_USER, OPENSEARCH_PASSWORD, EMBED_BASE_URL, EMBED_MODEL, EMBED_INPUT(none/e5/nvidia)

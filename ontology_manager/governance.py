@@ -1,0 +1,395 @@
+"""Atlas / Ranger REST 와 인증 (Kerberos, 아이디·비밀번호, Knox)."""
+from __future__ import annotations
+
+import base64
+import copy
+import json
+import os
+import re
+import tempfile
+from urllib.parse import quote, urlsplit, urlunsplit
+
+import requests
+
+TIMEOUT = 40
+
+
+class GovError(RuntimeError):
+    pass
+
+
+def jwt_claims(tok: str) -> dict:
+    """서명 검증 없이 본문만 읽는다 (화면 표시용). 검증은 Knox 와 각 서비스가 한다."""
+    try:
+        part = tok.split(".")[1]
+        c = json.loads(base64.urlsafe_b64decode(part + "=" * (-len(part) % 4)))
+        return c if isinstance(c, dict) else {}
+    except Exception:
+        return {}
+
+
+_ca: dict = {}
+
+
+def ca_verify(extra: str = ""):
+    """requests 는 OS 인증서 저장소를 쓰지 않으므로 certifi + OS CA + 사설 CA 를 합친 파일을 만든다."""
+    if extra and not os.path.isfile(extra):
+        raise GovError(f"CA 인증서 파일이 없습니다: {extra}")
+    if extra not in _ca:
+        import certifi
+        parts = [certifi.where(), "/etc/ssl/certs/ca-certificates.crt", "/etc/pki/tls/certs/ca-bundle.crt", extra]
+        fd, path = tempfile.mkstemp(prefix="om_ca_", suffix=".pem")
+        with os.fdopen(fd, "w", encoding="utf-8") as out:
+            for p in parts:
+                if p and os.path.isfile(p):
+                    with open(p, encoding="utf-8", errors="ignore") as f:
+                        out.write(f.read().strip() + "\n")
+        _ca[extra] = path
+    return _ca[extra]
+
+
+# ---------------------------------------------------------------- Knox
+def knox_login(gov: dict, user: str, password: str) -> dict:
+    """KnoxSSO 로그인 → 토큰 발급. 비밀번호는 어디에도 남기지 않는다."""
+    gw = gov["knox_url"].rstrip("/")
+    if not gw:
+        raise GovError("Knox Gateway 주소가 없습니다. 관리 화면에서 입력하세요.")
+    verify, s = ca_verify(gov["ca_bundle"]), requests.Session()
+    try:
+        r = s.post(f"{gw}/{gov['sso_path']}", params={"originalUrl": f"{gw}/homepage/home/"}, auth=(user, password),
+                   verify=verify, allow_redirects=False, timeout=TIMEOUT)
+        cookie = s.cookies.get("hadoop-jwt")
+        if not cookie:
+            raise GovError("Knox 로그인 실패: 아이디와 비밀번호를 확인하세요." if r.status_code in (401, 403)
+                           else f"Knox 로그인 실패 (HTTP {r.status_code})")
+        r = requests.get(f"{gw}/{gov['token_path']}", cookies={"hadoop-jwt": cookie}, verify=verify,
+                         allow_redirects=False, timeout=TIMEOUT)
+    except requests.RequestException as e:
+        raise GovError(f"Knox 연결 실패: {type(e).__name__}") from e
+    if r.status_code != 200:
+        raise GovError(f"Knox 토큰 발급 실패 (HTTP {r.status_code})")
+    d = r.json()
+    if not d.get("access_token"):
+        raise GovError("Knox 응답에 토큰이 없습니다.")
+    return {"token": d["access_token"], "passcode": d.get("passcode") or ""}
+
+
+AUTH = {"kerberos": "Kerberos (앱 배포자의 티켓)", "basic": "아이디와 비밀번호", "knox": "Knox 토큰"}
+
+
+def negotiate(host: str) -> str:
+    """앱에 있는 Kerberos 티켓으로 SPNEGO 헤더를 만든다. 티켓은 한 번만 쓸 수 있어 요청마다 만든다."""
+    try:
+        import kerberos
+    except ImportError as e:
+        raise GovError("이 런타임에는 kerberos 모듈이 없습니다. 관리에서 다른 인증 방식을 고르세요.") from e
+    try:
+        _, ctx = kerberos.authGSSClientInit(f"HTTP@{host}")
+        kerberos.authGSSClientStep(ctx, "")
+        return "Negotiate " + kerberos.authGSSClientResponse(ctx)
+    except kerberos.GSSError as e:
+        raise GovError(f"Kerberos 인증 실패: User Settings > Hadoop Authentication 에서 다시 인증한 뒤 앱을 재시작하세요. ({e.args[-1]})") from e
+
+
+def clean_url(url: str, suffix: str = "") -> str:
+    """브라우저 주소를 그대로 붙여 넣어도 되도록 로그인 페이지 등을 떼고 API 경로를 붙인다."""
+    url = url.strip()
+    if not url:
+        return ""
+    u = urlsplit(url if "://" in url else "https://" + url)
+    path = re.sub(r"/[^/]*\.(jsp|html?)$", "", u.path).rstrip("/")
+    if suffix and not path.endswith(suffix):
+        path += suffix
+    return urlunsplit((u.scheme, u.netloc, path, "", ""))
+
+
+class Rest:
+    """Knox 토폴로지마다 받는 인증 방식이 달라, 401 이면 다음 방식으로 다시 시도한다."""
+    name = ""
+
+    def __init__(self, base: str, cred: dict | None, ca: str = ""):
+        if not base:
+            raise GovError(f"{self.name} 주소가 없습니다. 관리 화면에서 입력하세요.")
+        if not cred:
+            raise GovError("Atlas·Ranger 로그인이 필요합니다. 오른쪽 위의 로그인 단추를 누르세요.")
+        self.base, self.verify = base.rstrip("/"), ca_verify(ca)
+        if cred["kind"] == "kerberos":
+            self.modes = [{"kerberos": urlsplit(self.base).hostname}]
+            return
+        if cred["kind"] == "basic":
+            self.modes = [{"auth": (cred["user"], cred["password"])}]
+            return
+        tok = cred["token"]
+        self.modes = ([{"auth": ("passcode", cred["passcode"])}] if cred.get("passcode") else []) + [
+            {"cookies": {"hadoop-jwt": tok}}, {"headers": {"Authorization": f"Bearer {tok}"}}]
+
+    def call(self, method: str, path: str, params=None, body=None, ok=(), data=None):
+        denied = (301, 302, 303, 307, 401)
+        for i, mode in enumerate(self.modes):
+            headers = {"Accept": "application/json", "X-XSRF-HEADER": "valid", **mode.get("headers", {})}
+            if mode.get("kerberos"):
+                headers["Authorization"] = negotiate(mode["kerberos"])
+            if data is not None:
+                headers["Content-Type"] = "application/x-ndjson"
+            try:
+                r = requests.request(method, self.base + path, params=params, json=body, data=data, headers=headers,
+                                     cookies=mode.get("cookies"), auth=mode.get("auth"), verify=self.verify,
+                                     timeout=TIMEOUT, allow_redirects=False)
+            except requests.RequestException as e:
+                raise GovError(f"{self.name} 연결 실패: {type(e).__name__}") from e
+            if r.status_code not in denied:
+                self.modes = [mode, *self.modes[:i], *self.modes[i + 1:]]
+                break
+        else:
+            raise GovError(f"{self.name} 인증 실패 (HTTP {r.status_code}): 로그인 정보나 티켓을 확인하세요.")
+        if r.status_code in ok:
+            return None
+        if r.status_code >= 400:
+            raise GovError(f"{self.name} {'권한 없음' if r.status_code == 403 else '오류'} "
+                           f"(HTTP {r.status_code}): {self._message(r)}")
+        try:
+            return r.json() if r.content else {}
+        except ValueError as e:
+            raise GovError(f"{self.name} 가 JSON 이 아닌 응답을 보냈습니다. 주소를 확인하세요.") from e
+
+    @staticmethod
+    def _message(r) -> str:
+        try:
+            d = r.json()
+            return str(d.get("errorMessage") or d.get("msgDesc") or d)[:400]
+        except (ValueError, AttributeError):
+            return re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", r.text)).strip()[:300]
+
+
+# ---------------------------------------------------------------- Atlas
+class Atlas(Rest):
+    name = "Atlas"
+    _types = None
+
+    def classifications(self) -> list:
+        d = self.call("GET", "/v2/types/typedefs", params={"type": "classification"}) or {}
+        return [{"name": c["name"], "description": c.get("description") or "", "parents": c.get("superTypes") or []}
+                for c in d.get("classificationDefs") or []]
+
+    def table(self, db: str, table: str) -> dict | None:
+        """테이블 엔터티. qualifiedName 은 db.table@클러스터 라서 이름으로 찾은 뒤 앞부분을 맞춘다."""
+        hit = next((g for n, g in self.find_tables(f"{db}.{table}@", 5) if n == f"{db}.{table}"), None)
+        if not hit:
+            return None
+        d = self.call("GET", f"/v2/entity/guid/{quote(hit)}")
+        ent, ref = d["entity"], d.get("referredEntities") or {}
+        cols = {}
+        rel = ent.get("relationshipAttributes") or {}
+        for c in rel.get("columns") or (ent.get("attributes") or {}).get("columns") or []:
+            ce = ref.get(c["guid"]) or {}
+            name = (ce.get("attributes") or {}).get("name") or c.get("displayText")
+            if name and ce.get("status", "ACTIVE") == "ACTIVE":
+                cols[name.lower()] = {"guid": c["guid"], "tags": self._tags(ce)}
+        return {"guid": ent["guid"], "tags": self._tags(ent), "columns": cols,
+                "terms": [m.get("displayText") for m in rel.get("meanings") or []]}
+
+    @staticmethod
+    def _tags(e: dict) -> list:
+        return [c["typeName"] for c in e.get("classifications") or [] if c.get("entityGuid", e.get("guid")) == e.get("guid")]
+
+    def classification(self, name: str) -> dict | None:
+        return self.call("GET", f"/v2/types/classificationdef/name/{quote(name)}", ok=(404,))
+
+    def table_types(self) -> list:
+        """Atlas 버전에 따라 Iceberg 테이블은 hive_table 이 아니라 별도 타입 iceberg_table 로 등록된다."""
+        if self._types is None:
+            ice = self.call("GET", "/v2/types/entitydef/name/iceberg_table", ok=(404,))
+            self._types = (["iceberg_table"] if ice else []) + ["hive_table"]
+        return self._types
+
+    def find_tables(self, prefix: str, limit: int) -> list:
+        """qualifiedName 이 prefix 로 시작하는 테이블 → [(db.table, guid)]. 두 타입에 다 있으면 Iceberg 쪽을 쓴다."""
+        out: dict = {}
+        for kind in self.table_types():
+            off, more = 0, True
+            while more and len(out) < limit:
+                d = self.call("POST", "/v2/search/basic", body={
+                    "typeName": kind, "excludeDeletedEntities": True, "limit": 100, "offset": off, "attributes": ["qualifiedName"],
+                    "entityFilters": {"condition": "AND", "criterion": [
+                        {"attributeName": "qualifiedName", "operator": "startsWith", "attributeValue": prefix}]}}) or {}
+                got = d.get("entities") or []
+                for e in got:
+                    out.setdefault(str((e.get("attributes") or {}).get("qualifiedName", "")).split("@")[0].lower(), e["guid"])
+                off, more = off + 100, len(got) == 100
+        return list(out.items())[:limit]
+
+    def databases(self) -> list:
+        out, off = set(), 0
+        while off < 2000:
+            d = self.call("POST", "/v2/search/basic", body={"typeName": "hive_db", "excludeDeletedEntities": True, "limit": 200, "offset": off}) or {}
+            got = d.get("entities") or []
+            out |= {str((e.get("attributes") or {}).get("name") or e.get("displayText") or "").lower() for e in got}
+            off += 200
+            if len(got) < 200:
+                break
+        return sorted(out - {""})
+
+    def entities(self, guids: list) -> dict:
+        return self.call("GET", "/v2/entity/bulk", params={"guid": guids}) or {}
+
+    def lineage(self, guid: str, depth: int) -> dict:
+        return self.call("GET", f"/v2/lineage/{quote(guid)}", params={"direction": "BOTH", "depth": depth}) or {}
+
+    def glossaries(self) -> list:
+        return [{"guid": g["guid"], "name": g.get("name") or ""} for g in self.call("GET", "/v2/glossary", params={"limit": 200}) or []]
+
+    def untag(self, name: str, guid: str) -> None:
+        self.call("DELETE", f"/v2/entity/guid/{quote(guid)}/classification/{quote(name)}")
+
+    def create_classification(self, name: str, description: str, parent: str = "", attributes=()) -> None:
+        self.call("POST", "/v2/types/typedefs", body={"classificationDefs": [{
+            "category": "CLASSIFICATION", "name": name, "description": description, "typeVersion": "1.0",
+            "superTypes": [parent] if parent else [], "attributeDefs": [
+                {"name": a, "typeName": "string", "isOptional": True, "cardinality": "SINGLE", "valuesMinCount": 0, "valuesMaxCount": 1,
+                 "isUnique": False, "isIndexable": True} for a in attributes]}],
+            "entityDefs": [], "enumDefs": [], "structDefs": []})
+
+    def tag(self, name: str, guids: list, propagate: bool = False, attributes: dict | None = None) -> None:
+        self.call("POST", "/v2/entity/bulk/classification", body={
+            "classification": {"typeName": name, "propagate": propagate, "removePropagationsOnEntityDelete": True,
+                               **({"attributes": attributes} if attributes else {})},
+            "entityGuids": guids})
+
+    def glossary(self, name: str, create: bool = False) -> dict | None:
+        for g in self.call("GET", "/v2/glossary", params={"limit": 200}) or []:
+            if g.get("name") == name:
+                return g
+        return self.call("POST", "/v2/glossary", body={"name": name, "shortDescription": name}) if create else None
+
+    def terms(self, glossary_guid: str) -> dict:
+        got = self.call("GET", f"/v2/glossary/{quote(glossary_guid)}/terms", params={"limit": 2000}) or []
+        return {t["name"]: t for t in got}
+
+    def create_term(self, glossary_guid: str, name: str, definition: str) -> dict:
+        return self.call("POST", "/v2/glossary/term", body={
+            "name": name, "shortDescription": definition[:200], "longDescription": definition,
+            "anchor": {"glossaryGuid": glossary_guid}})
+
+    def assign_term(self, term_guid: str, guids: list) -> None:
+        self.call("POST", f"/v2/glossary/terms/{quote(term_guid)}/assignedEntities", body=[{"guid": g} for g in guids])
+
+
+# ---------------------------------------------------------------- Ranger
+MASKS = {"MASK": "전체 가리기", "MASK_SHOW_LAST_4": "뒤 4자리만 표시", "MASK_SHOW_FIRST_4": "앞 4자리만 표시",
+         "MASK_HASH": "해시값", "MASK_NULL": "NULL", "MASK_DATE_SHOW_YEAR": "날짜는 연도만"}
+KINDS = {"allow": "조회 허용", "deny": "조회 차단", "mask": "마스킹"}
+
+
+class Ranger(Rest):
+    name = "Ranger"
+
+    def __init__(self, base: str, cred: dict | None, ca: str = "", service: str = "cm_tag", hive: str = "cm_hive"):
+        base = base.rstrip("/")
+        super().__init__(base + "/service" if base and not base.endswith("/service") else base, cred, ca)
+        self.service, self.hive = service, hive
+
+    def policies(self) -> list:
+        got = self.call("GET", f"/public/v2/api/service/{quote(self.service)}/policy", params={"pageSize": 1000}) or []
+        return [p for p in got if (p.get("resources") or {}).get("tag")]
+
+    def hive_policies(self) -> list:
+        return self.call("GET", f"/public/v2/api/service/{quote(self.hive)}/policy", params={"pageSize": 5000}) or []
+
+    def principals(self) -> dict:
+        roles = self.call("GET", "/public/v2/api/roles", params={"pageSize": 500}) or []
+        groups = self.call("GET", "/xusers/groups", params={"pageSize": 500}) or {}
+        users = self.call("GET", "/xusers/users", params={"pageSize": 500}) or {}
+        return {"roles": sorted(r["name"] for r in roles), "groups": sorted(g["name"] for g in groups.get("vXGroups") or []),
+                "users": sorted(u["name"] for u in users.get("vXUsers") or [])}
+
+
+def policy_item(rule: dict) -> dict:
+    item = {"accesses": [{"type": "hive:select", "isAllowed": True}], "conditions": [], "delegateAdmin": False,
+            **{k: list(rule.get(k) or []) for k in ("users", "groups", "roles")}}
+    if rule["kind"] == "mask":
+        item["dataMaskInfo"] = {"dataMaskType": f"hive:{rule['mask']}"}
+    return item
+
+
+ITEM_KEY = {"allow": "policyItems", "deny": "denyPolicyItems", "mask": "dataMaskPolicyItems"}
+
+
+def check_rule(rule: dict) -> None:
+    if rule.get("kind") not in KINDS:
+        raise GovError("정책 종류가 올바르지 않습니다.")
+    if not rule.get("tag"):
+        raise GovError("태그를 고르세요.")
+    if not any(rule.get(k) for k in ("users", "groups", "roles")):
+        raise GovError(f"{rule['tag']}: 역할, 그룹, 사용자 중 하나 이상을 고르세요.")
+    if rule["kind"] == "mask" and rule.get("mask") not in MASKS:
+        raise GovError(f"{rule['tag']}: 마스킹 방식을 고르세요.")
+
+
+def plan_policies(rules: list, existing: list, service: str) -> list:
+    """규칙 → [(create|append|none, 정책 JSON)]. Ranger 는 같은 태그·종류의 정책을 두 개 둘 수 없어 있으면 항목만 더한다."""
+    out: dict = {}
+    for r in rules:
+        check_rule(r)
+        ptype = 1 if r["kind"] == "mask" else 0
+        key = (r["tag"], ptype)
+        if key not in out:
+            old = next((p for p in existing if p.get("policyType", 0) == ptype and
+                        (p["resources"]["tag"].get("values") or []) == [r["tag"]] and
+                        not p["resources"]["tag"].get("isExcludes")), None)
+            if old:
+                out[key] = ["none", copy.deepcopy(old)]
+            else:
+                out[key] = ["create", {
+                    "service": service, "name": f"OM {r['tag']} {'masking' if ptype else 'access'}", "policyType": ptype,
+                    "isEnabled": True, "isAuditEnabled": True, "description": "Cloudera Ontology Manager 에서 생성",
+                    "resources": {"tag": {"values": [r["tag"]], "isExcludes": False, "isRecursive": False}},
+                    "policyItems": [], "denyPolicyItems": [], "dataMaskPolicyItems": []}]
+        entry, item = out[key], policy_item(r)
+        items = entry[1].setdefault(ITEM_KEY[r["kind"]], [])
+        if any(_same(item, i) for i in items):
+            continue
+        items.append(item)
+        if entry[0] == "none":
+            entry[0] = "append"
+    return [tuple(v) for v in out.values()]
+
+
+def _same(a: dict, b: dict) -> bool:
+    def norm(i):
+        return (*(tuple(sorted(i.get(k) or [])) for k in ("users", "groups", "roles")),
+                tuple(sorted(x["type"] for x in i.get("accesses") or [])), (i.get("dataMaskInfo") or {}).get("dataMaskType"))
+    return norm(a) == norm(b)
+
+
+def describe(p: dict) -> dict:
+    """리소스 정책까지 포함해 '누가 무엇을' 로 풀어 쓴다 (그래프의 정책 목록용)."""
+    lines = []
+    for key, label in (("policyItems", "허용"), ("denyPolicyItems", "차단"), ("allowExceptions", "허용 예외"), ("denyExceptions", "차단 예외"),
+                       ("dataMaskPolicyItems", "마스킹"), ("rowFilterPolicyItems", "행 필터")):
+        for i in p.get(key) or []:
+            who = [f"{w} {n}" for k, w in (("roles", "역할"), ("groups", "그룹"), ("users", "사용자")) for n in i.get(k) or []]
+            acc = [str(a["type"]).split(":")[-1] for a in i.get("accesses") or [] if a.get("isAllowed", True)]
+            what = f"{label} {', '.join(dict.fromkeys(acc))}"
+            if key == "dataMaskPolicyItems":
+                t = str((i.get("dataMaskInfo") or {}).get("dataMaskType", "")).split(":")[-1]
+                what = f"마스킹 ({MASKS.get(t, t)})"
+            if key == "rowFilterPolicyItems":
+                what = f"행 필터 ({(i.get('rowFilterInfo') or {}).get('filterExpr', '')})"
+            lines.append(f"{what}: {', '.join(who) or '없음'}")
+    return {"id": p.get("id"), "name": p.get("name"), "enabled": p.get("isEnabled", True), "items": lines,
+            "type": {1: "마스킹", 2: "행 필터"}.get(p.get("policyType"), "접근")}
+
+
+def brief(p: dict) -> dict:
+    """정책을 화면 표의 한 줄로."""
+    lines = []
+    for kind, key in ITEM_KEY.items():
+        for i in p.get(key) or []:
+            who = [f"{label} {n}" for k, label in (("roles", "역할"), ("groups", "그룹"), ("users", "사용자")) for n in i.get(k) or []]
+            how = KINDS[kind]
+            if kind == "mask":
+                t = str((i.get("dataMaskInfo") or {}).get("dataMaskType", "")).split(":")[-1]
+                how += f" ({MASKS.get(t, t)})"
+            lines.append(f"{how}: {', '.join(who) or '없음'}")
+    return {"id": p.get("id"), "name": p.get("name"), "tag": ", ".join(p["resources"]["tag"].get("values") or []),
+            "type": "마스킹" if p.get("policyType") == 1 else "접근", "enabled": p.get("isEnabled", True), "items": lines}

@@ -1,0 +1,86 @@
+name: Cloudera Ontology Manager
+description: >-
+  데이터와 DDL 을 Impala Iceberg 테이블로 적재하고, 업무지시서를 Atlas 분류·용어·관계로 매핑한 뒤 Ranger 태그 정책을 적용하고,
+  온톨로지 그래프로 확인하는 한국어 웹 앱입니다. 문서를 임베딩해 문서 단위 권한과 함께 저장하는 기능도 있습니다.
+author: soheepark
+date: "2026-12-24"
+specification_version: "1.0"
+prototype_version: "1.0"
+
+runtimes:
+  - editor: PBJ Workbench
+    kernel: Python 3.12
+    edition: Standard
+
+environment_variables:
+  ADMIN_USERS:
+    default: ""
+    description: "앱 관리자 ID (쉼표로 구분). 적재, 권한 설정, 연결 설정을 할 수 있는 사람입니다. 프로젝트 소유자는 적지 않아도 관리자입니다."
+    required: false
+  IMPALA_CONNECTION_NAME:
+    default: ""
+    description: "Impala Data Connection 이름 (예: default-impala). 앱의 관리 화면에서 나중에 넣어도 됩니다."
+    required: false
+  IMPALA_DATABASE:
+    default: "default"
+    description: "기본 데이터베이스"
+    required: false
+  ATLAS_URL:
+    default: ""
+    description: "Atlas 주소 (예: https://atlas-host:31443)"
+    required: false
+  RANGER_URL:
+    default: ""
+    description: "Ranger 주소 (예: https://ranger-host:6182)"
+    required: false
+  ATLAS_RANGER_AUTH:
+    default: "kerberos"
+    description: "Atlas 와 Ranger 인증 방식: kerberos, basic, knox 중 하나"
+    required: false
+  KNOX_GATEWAY_URL:
+    default: ""
+    description: "knox 인증을 쓸 때만: Knox Gateway 주소 (예: https://knox-host:8443/gateway)"
+    required: false
+  LLM_BASE_URL:
+    default: ""
+    description: "Cloudera AI Inference LLM 엔드포인트 주소 (…/openai/v1). 비우면 단순 규칙으로 매핑합니다."
+    required: false
+  LLM_MODEL:
+    default: ""
+    description: "LLM 모델 ID"
+    required: false
+  LLM_AUTH:
+    default: "cdp"
+    description: "LLM 인증 방식: cdp (CDP Access Key 로 토큰 자동 발급) 또는 token. 키와 토큰은 앱의 관리 > LLM 화면에서 입력하세요."
+    required: false
+  CDP_ENDPOINT_URL:
+    default: ""
+    description: "cdp 인증을 쓸 때만: CDP 콘솔 주소 (예: https://console-cdp.apps.example.com)"
+    required: false
+  CA_BUNDLE:
+    default: ""
+    description: "사설 인증서를 쓸 때만: CA 인증서 파일 경로 (예: /home/cdsw/ca.pem)"
+    required: false
+
+tasks:
+  - type: run_session
+    name: Install Dependencies
+    entity_label: install_dependencies
+    script: setup/install_dependencies.py
+    short_summary: 파이썬 패키지 설치
+    long_summary: 앱에 필요한 파이썬 패키지를 설치하고 불러와지는지 확인합니다.
+    kernel: python3
+    cpu: 1
+    memory: 2
+
+  - type: start_application
+    name: Cloudera Ontology Manager
+    entity_label: ontology_manager
+    subdomain: ontology-manager
+    script: ontology_manager/run.py
+    short_summary: 온톨로지 앱 시작
+    long_summary: 적재, 온톨로지 구성, 권한 설정, 그래프 화면을 제공하는 웹 앱을 시작합니다.
+    kernel: python3
+    cpu: 2
+    memory: 4
+    bypass_authentication: false

@@ -1,0 +1,4 @@
+# IMPALA_AUTH=GSSAPI 또는 WEBHDFS_AUTH=kerberos 일 때만 추가 설치됩니다.
+# 컴파일이 필요하므로 Runtime 이미지에 gcc 와 krb5-config(krb5 개발 헤더)가 있어야 합니다.
+kerberos>=1.3.0
+requests-kerberos>=0.14

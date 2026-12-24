@@ -1,0 +1,9 @@
+__pycache__/
+*.pyc
+.deps/
+.pytest_cache/
+.ontology_manager/
+.local/
+.cache/
+*.pem
+.env

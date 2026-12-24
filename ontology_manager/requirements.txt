@@ -1,0 +1,9 @@
+flask>=3.0,<4
+waitress>=3.0
+pyarrow>=16,<22
+openpyxl>=3.1
+impyla>=0.19
+requests>=2.28
+cryptography>=41
+pypdf>=5
+Pillow>=10
