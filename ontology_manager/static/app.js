@@ -159,7 +159,7 @@ function picker(o) {                          // 폴더 + 파일 올리기 / 저
   const input = (dir) => h('input', { type: 'file', hidden: true, multiple: o.multi, webkitdirectory: dir || null, accept: dir ? null : [...S.me.ext, ...(o.multi ? S.me.ddl_ext : [])].map(x => '.' + x).join(','), onchange: e => { const fs = [...e.target.files]; e.target.value = ''; send(fs).catch(x => fail(note, x)); } });
   const one = input(), dir = input(true);
   const drop = h('div', { class: 'drop', ondragover: e => { e.preventDefault(); drop.classList.add('over'); }, ondragleave: () => drop.classList.remove('over'), ondrop: e => { e.preventDefault(); drop.classList.remove('over'); send([...e.dataTransfer.files].slice(0, o.multi ? undefined : 1)).catch(x => fail(note, x)); } },
-    h('div', { style: 'margin-bottom:8px' }, o.multi ? '데이터 파일(CSV, TSV, TXT, Parquet, XLSX)과 DDL 파일(SQL, DDL)을 여기에 함께 끌어 놓으세요' : '데이터 파일 하나를 여기에 끌어 놓으세요 (CSV, TSV, TXT, Parquet, XLSX)'), one, dir,
+    h('div', { style: 'margin-bottom:8px' }, o.multi ? '데이터 파일(CSV, TSV, TXT, JSON, Parquet, XLSX)과 DDL 파일(SQL, DDL)을 여기에 함께 끌어 놓으세요' : '데이터 파일 하나를 여기에 끌어 놓으세요 (CSV, TSV, TXT, JSON, Parquet, XLSX)'), one, dir,
     btn('파일 선택', () => one.click()), o.multi && btn('폴더째 선택', () => dir.click()), btn('저장소 폴더의 파일 쓰기', look, { box: note }));
   async function look() {
     const d = await api('folder', { storage: storage.value, folder: folder.value });
@@ -247,7 +247,7 @@ function pageSingle(box) {
     const pre = h('div', { style: 'margin-top:10px' });
     put(step2, card(`2. 내용 확인`, [h('div', { class: 'row', style: 'margin-bottom:10px' }, r.sheets.length ? field('시트', sel(r.sheets, read.sheet || r.sheets[0], v => again('sheet', v))) : null,
       r.kind === 'csv' ? [field('구분자', sel({ '': '자동', ',': '쉼표', '\t': '탭', '|': '파이프', ';': '세미콜론' }, read.delimiter || '', v => again('delimiter', v))), field(`인코딩 (${r.encoding})`, sel({ '': '자동', 'utf-8': 'UTF-8', cp949: 'CP949', 'utf-16': 'UTF-16' }, read.encoding || '', v => again('encoding', v)))] : null,
-      r.kind !== 'parquet' ? [field('NULL 로 볼 문자열', text(read.nulls, { onchange: e => again('nulls', e.target.value) })), check('첫 행이 헤더', read.has_header, v => again('has_header', v))] : null, h('span', { class: 'chk' }, `${r.rows.toLocaleString()}행, ${r.headers.length}개 컬럼`)),
+      r.kind !== 'parquet' ? [field('NULL 로 볼 문자열', text(read.nulls, { onchange: e => again('nulls', e.target.value) })), r.kind === 'json' ? null : check('첫 행이 헤더', read.has_header, v => again('has_header', v))] : null, h('span', { class: 'chk' }, `${r.rows.toLocaleString()}행, ${r.headers.length}개 컬럼${r.records ? ` ('${r.records}' 목록)` : ''}`)),
       more('앞부분 보기', table(r.headers, r.preview.map(x => x.map(v => v == null ? h('td', { class: 'quote' }, 'NULL') : v))))]),
       card('3. 테이블', [h('div', { class: 'row' }, field('방식', how), field('데이터베이스', db), tf, field('타입에 맞지 않는 값', bad), field('시간대 저장 기준', tz)), area, pre,
         h('div', { class: 'next' }, btn('DDL 보기', async () => { if (!['new', 'ddl'].includes(how.value)) { put(pre, msg('', '기존 테이블에 넣을 때는 DDL 을 실행하지 않습니다.')); return; } const d = await api('single/run', { ...req(), preview: true }); put(pre, h('pre', {}, d.ddl), d.notes.length ? more(`변환 내역 ${d.notes.length}건`, h('pre', {}, d.notes.join('\n'))) : null); }, { box: pre }),

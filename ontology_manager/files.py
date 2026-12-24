@@ -4,18 +4,23 @@ from __future__ import annotations
 import contextlib
 import csv
 import datetime as dt
+import functools
+import itertools
 import json
 import os
 import re
 from dataclasses import dataclass, field
+from decimal import Decimal
 
 import pyarrow as pa
 import pyarrow.compute as pc
 import pyarrow.csv as pacsv
 import pyarrow.parquet as pq
 
-EXTENSIONS = ["csv", "tsv", "txt", "parquet", "xlsx"]
+JSON_EXTENSIONS = ["json", "jsonl", "ndjson"]
+EXTENSIONS = ["csv", "tsv", "txt", *JSON_EXTENSIONS, "parquet", "xlsx"]
 XLSX_BATCH = 20_000
+JSON_MAX_ITEM = 100 << 20
 MAX_SAMPLES = 20
 
 
@@ -26,12 +31,14 @@ class FileError(ValueError):
 @dataclass
 class Source:
     path: str
-    kind: str                      # csv | parquet | xlsx
+    kind: str                      # csv | parquet | xlsx | json
     encoding: str = "utf-8"
     delimiter: str = ","
     has_header: bool = True
     sheet: str = ""
     headers: list = field(default_factory=list)
+    records: tuple = ()  # json: 행 목록이 들어 있는 키의 경로
+    text: frozenset = frozenset()  # json: 문자열 값이 있는 컬럼 위치
 
 
 @dataclass
@@ -112,6 +119,10 @@ def open_source(path: str, name: str, delimiter: str = "", encoding: str = "",
         except pa.ArrowInvalid as e:
             raise FileError(f"Parquet 파일이 아닙니다: {e}") from e
         return Source(path, "parquet", headers=headers)
+    if ext in JSON_EXTENSIONS:
+        enc = encoding or detect_encoding(path)
+        records, keys, text = _json_scan(path, enc, ext != "json", os.stat(path).st_mtime_ns)
+        return Source(path, "json", enc, headers=list(keys), records=records, text=text)
     if ext == "xlsx":
         src = Source(path, "xlsx", has_header=has_header, sheet=sheet or sheets(path)[0])
         first = next(_xlsx_rows(src, raw=True), None)
@@ -168,14 +179,123 @@ def _xlsx_rows(src: Source, raw: bool = False):
             yield (r + [None] * n)[:n]
 
 
+# ---------------------------------------------------------------- JSON
+def _json_values(path: str, enc: str):
+    """최상위 배열의 항목 또는 이어 적은 값(JSON Lines)을 하나씩 낸다 → (배열인지, 값). 파일 전체를 메모리에 올리지 않는다."""
+    dec = json.JSONDecoder(parse_float=Decimal, parse_constant=lambda _: None)  # NaN, Infinity 는 NULL
+    buf, pos, eof, n, state = "", 0, False, 0, "start"
+    array = False
+    try:
+        with open(path, encoding=_text_enc(enc)) as f:
+            while True:
+                pos = re.compile(r"[ \t\r\n]*").match(buf, pos).end()
+                need = pos == len(buf)
+                if not need:
+                    c = buf[pos]
+                    if state == "start":
+                        array = c == "["
+                        pos, state = pos + array, "first" if array else "value"
+                        continue
+                    if state == "end":
+                        raise FileError("JSON 배열이 끝난 뒤에 다른 내용이 있습니다.")
+                    if c == "]" and state in ("first", "next"):
+                        pos, state = pos + 1, "end"
+                        continue
+                    if state == "next":
+                        if c != ",":
+                            raise FileError(f"JSON 형식 오류: {n}번째 항목 뒤에 쉼표가 없습니다.")
+                        pos, state = pos + 1, "value"
+                        continue
+                    try:
+                        v, pos = dec.raw_decode(buf, pos)
+                    except json.JSONDecodeError as e:
+                        # 버퍼 끝에서 잘린 것이면 더 읽고, 중간의 오류면 바로 알린다
+                        if eof or not (e.msg.startswith("Unterminated") or e.pos >= len(buf) - 16):
+                            raise
+                        need = True
+                    else:
+                        n += 1
+                        yield array, v
+                        state = "next" if array else "value"
+                if need:
+                    if eof:
+                        break
+                    if len(buf) - pos > JSON_MAX_ITEM:
+                        raise FileError("항목 하나가 너무 큽니다. 최상위를 배열로 두거나 한 줄에 한 건씩(JSON Lines) 저장해 주세요.")
+                    chunk = f.read(max(1 << 20, len(buf) - pos))
+                    buf, pos, eof = buf[pos:] + chunk, 0, not chunk
+        if array and state != "end":
+            raise FileError("JSON 배열이 닫히지 않았습니다. 파일이 끝까지 저장됐는지 확인하세요.")
+    except FileError:
+        raise
+    except (ValueError, ArithmeticError, RecursionError) as e:
+        raise FileError(f"JSON 형식 오류: {n + 1}번째 항목을 확인하세요. ({getattr(e, 'msg', None) or type(e).__name__})") from e
+
+
+def _json_lists(v: dict, at: tuple = ()):
+    """{"response": {"items": [{...}]}} 처럼 감싼 파일에서 행 목록이 있는 위치를 찾는다."""
+    for k, x in v.items():
+        if isinstance(x, dict):
+            yield from _json_lists(x, (*at, k))
+        elif isinstance(x, list) and x and all(isinstance(i, dict) for i in x):
+            yield (*at, k)
+
+
+def _json_rows(path: str, enc: str, records: tuple):
+    n = 0
+    for _, v in _json_values(path, enc):
+        for k in records:
+            v = v[k]
+        for r in v if records else (v,):
+            n += 1
+            if not isinstance(r, dict):
+                raise FileError(f"{n}번째 항목이 객체({{...}})가 아닙니다. 행마다 {{\"컬럼\": 값}} 형태여야 합니다.")
+            yield r
+
+
+@functools.lru_cache(maxsize=64)
+def _json_scan(path: str, enc: str, lines: bool, stamp: int) -> tuple:
+    """끝까지 읽어 (행 목록의 위치, 모든 키, 문자열 값이 있는 컬럼 위치) 를 구한다. 행마다 키가 달라도 된다."""
+    head, records = list(itertools.islice(_json_values(path, enc), 2)), ()
+    if not lines and len(head) == 1 and not head[0][0] and isinstance(head[0][1], dict):
+        found = list(_json_lists(head[0][1]))
+        if len(found) > 1:
+            raise FileError(f"행으로 읽을 목록이 여러 개입니다 ({', '.join('.'.join(p) for p in found[:5])}). 목록 하나만 배열로 저장해 주세요.")
+        records = found[0] if found else ()
+    keys: dict = {}
+    for r in _json_rows(path, enc, records):
+        for k, v in r.items():
+            keys[k] = keys.get(k, False) or (isinstance(v, str) and bool(v.strip()))
+    if not keys:
+        raise FileError("JSON 에 읽을 행이 없습니다.")
+    return records, tuple(keys), frozenset(i for i, t in enumerate(keys.values()) if t)
+
+
+def _json_text(v) -> str:
+    """배열과 객체는 JSON 문자열로 남긴다. 숫자는 자릿수를 잃지 않게 적힌 그대로 쓴다."""
+    if isinstance(v, dict):
+        return "{" + ", ".join(f"{json.dumps(k, ensure_ascii=False)}: {_json_text(x)}" for k, x in v.items()) + "}"
+    if isinstance(v, list):
+        return "[" + ", ".join(map(_json_text, v)) + "]"
+    if isinstance(v, Decimal):
+        return format(v, "f") if abs(v.adjusted()) < 40 else str(v)
+    return json.dumps(v, ensure_ascii=False)
+
+
+def _json_cells(src: Source):
+    for r in _json_rows(src.path, src.encoding, src.records):
+        yield [v if v is None or isinstance(v, str) else _json_text(v) for v in map(r.get, src.headers)]
+
+
+# ---------------------------------------------------------------- 배치
 def iter_batches(src: Source):
     n = len(src.headers)
     if src.kind == "parquet":
         for b in pq.ParquetFile(src.path).iter_batches(batch_size=65536):
             yield b.columns
-    elif src.kind == "xlsx":
+    elif src.kind in ("xlsx", "json"):
         buf = []
-        for r in _xlsx_rows(src):
+        for r in _xlsx_rows(src) if src.kind == "xlsx" else _json_cells(src):
             buf.append(r)
             if len(buf) == XLSX_BATCH:
                 yield [pa.array(c, pa.string()) for c in zip(*buf)]
@@ -265,7 +385,8 @@ def profile(src: Source, null_tokens: list, preview_rows: int = 50) -> Profile:
             break
         return Profile(f.metadata.num_rows, types, preview, tz)
 
-    cand = [dict.fromkeys(_INFER) for _ in range(n)]
+    # JSON 에서 따옴표로 감싼 숫자("00123", "12345")는 코드일 수 있어 문자열로 둔다
+    cand = [dict.fromkeys(("DATE", "TIMESTAMP") if i in src.text else _INFER) for i in range(n)]
     seen, ints, scale = [False] * n, [1] * n, [0] * n
     for cols in iter_batches(src):
         if rows < preview_rows:

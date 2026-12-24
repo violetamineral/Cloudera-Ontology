@@ -233,6 +233,8 @@ def mapping_notes(name: str, columns: list, src: files.Source) -> list:
     out = []
     if not named & {*norm, *(h.strip().lower() for h in src.headers)}:
         out.append(f"{name}: 맞는 컬럼 이름이 없어 순서대로 연결합니다.")
+    if src.records:
+        out.append(f"{name}: '{'.'.join(src.records)}' 목록을 행으로 읽고 목록 밖의 값은 넣지 않습니다.")
     empty = [k for k, v in m.items() if v is None]
     unused = [h for i, h in enumerate(src.headers) if i not in used]
     if empty:

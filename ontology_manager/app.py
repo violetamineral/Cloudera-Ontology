@@ -438,7 +438,7 @@ def single_profile():
         p = files.profile(src, nulls(d), 20)
         norm = normalize_names(src.headers)
         return {"rows": p.rows, "headers": src.headers, "preview": [[None if v is None else str(v) for v in r] for r in p.preview],
-                "sheets": files.sheets(e.local) if e.ext == "xlsx" else [], "kind": src.kind, "encoding": src.encoding,
+                "sheets": files.sheets(e.local) if e.ext == "xlsx" else [], "kind": src.kind, "encoding": src.encoding, "records": ".".join(src.records),
                 "table": bulk.guess_table(e.name, []), "columns": [
                     {"name": n, "type": t, "comment": h[:256] if h.lower() != n else ""}
                     for h, n, t in zip(src.headers, norm, p.types)]}
