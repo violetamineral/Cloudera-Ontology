@@ -5,7 +5,7 @@ entries:
     short_description: 자연어로 질문하면 Impala, Atlas, Ranger 를 조회해 답하는 한국어 챗봇
     long_description: >-
       Cloudera AI Inference 의 LLM 과 MCP 도구로 데이터를 조회해 표와 차트로 답합니다. 질문한 사람의 Knox 토큰으로 조회하므로 Ranger 권한이 그대로 적용됩니다.
-    image_path: https://raw.githubusercontent.com/violetamineral/Cloudera-NL2SQL/main/cloudera_logo.png
+    image_path: https://raw.githubusercontent.com/violetamineral/Cloudera-Ontology/main/data-assistant-card.svg
     tags:
       - LLM
       - MCP
@@ -17,7 +17,7 @@ entries:
     short_description: Iceberg 적재부터 Atlas 온톨로지, Ranger 권한, 그래프까지 한 화면에서
     long_description: >-
       데이터와 DDL 을 Iceberg 테이블로 적재하고, 업무지시서를 Atlas 분류·용어·관계로 매핑해 Ranger 태그 정책을 적용하고 그래프로 확인합니다.
-    image_path: https://raw.githubusercontent.com/violetamineral/Cloudera-Ontology/main/ontology_manager/cloudera_logo.png
+    image_path: https://raw.githubusercontent.com/violetamineral/Cloudera-Ontology/main/ontology-manager-card.svg
     tags:
       - Atlas
       - Ranger
