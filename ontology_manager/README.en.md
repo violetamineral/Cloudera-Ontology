@@ -4,7 +4,7 @@
 
 A CAI Application that takes you from loading data to automatic or document-based ontology setup, the ontology graph and access control on one screen (Flask + HTML/CSS/JS).
 
-For a walkthrough with screenshots, see the [main README](../README.md).
+For a walkthrough with screenshots, see the [main README](../README.en.md).
 
 | Menu | What it does |
 |---|---|
