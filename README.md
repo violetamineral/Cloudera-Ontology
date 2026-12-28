@@ -5,7 +5,7 @@
 
 <br>
 
-적재 → 온톨로지 구성 → 권한 설정 → 온톨로지 그래프를 한 화면에서 하는 Cloudera AI 앱입니다. 기능 설명은 [ontology_manager/README.md](ontology_manager/README.md) 에 있습니다.
+데이터 적재 → 온톨로지 자동 생성 또는 온톨로지 구성 → 온톨로지 그래프 → 권한 설정을 한 화면에서 하는 Cloudera AI 앱입니다. 기능 설명은 [ontology_manager/README.md](ontology_manager/README.md) 에 있습니다.
 
 ## 배포
 
@@ -32,7 +32,7 @@
 
 <br>
 
-This Cloudera AI app takes you from loading data to ontology setup, access control and the ontology graph on one screen. The screens are shown in Korean or English, following the language set in Chrome. For a description of the features, see [ontology_manager/README.md](ontology_manager/README.md).
+This Cloudera AI app takes you from loading data to automatic or document-based ontology setup, the ontology graph and access control on one screen. The screens are shown in Korean or English, following the language set in Chrome. For a description of the features, see [ontology_manager/README.md](ontology_manager/README.md).
 
 ## Deployment
 
