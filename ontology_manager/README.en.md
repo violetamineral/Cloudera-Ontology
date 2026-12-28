@@ -4,6 +4,8 @@
 
 A CAI Application that takes you from loading data to automatic or document-based ontology setup, the ontology graph and access control on one screen (Flask + HTML/CSS/JS).
 
+For a walkthrough with screenshots, see the [main README](../README.md).
+
 | Menu | What it does |
 |---|---|
 | Data load | Uploads data and DDL to an HDFS/Ozone folder and creates Impala Iceberg v2 tables (bulk / single) |
@@ -15,7 +17,7 @@ A CAI Application that takes you from loading data to automatic or document-base
 
 ## Display language
 
-Switch between 한국어 and English in the Display settings menu at the top right; the choice is saved in this browser. Until you choose, the app is shown in Korean when Chrome is set to Korean, and in English otherwise. `?lang=ko` or `?lang=en` in the address takes priority over the saved choice.
+By default the app follows the browser's language: Korean when it is Korean, and English otherwise. In the Display settings menu at the top right you can choose Browser, 한국어 or English, and the choice is saved in this browser. `?lang=ko` or `?lang=en` in the address takes priority over both.
 
 - English text is keyed by the Korean sentence: `static/en.js` for the screens and `messages_en.json` for server messages. Write new text as `T('sentence')` (screens) or `tr("sentence")` (server) and add the English to these files. `tests/test_i18n.py` finds missing sentences.
 - Tag descriptions and image descriptions written by the LLM also follow the display language. Saved data such as existing tasks, terms and document level names is not translated.
