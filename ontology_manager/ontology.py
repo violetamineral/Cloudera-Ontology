@@ -240,7 +240,8 @@ def _fixed_token(llm: dict, secrets: dict) -> str:
         raise OntologyError(tr("LLM 인증 토큰이 없습니다. 관리 > LLM 에서 토큰을 입력하거나 CDP Access Key 방식을 고르세요.")) from e
 
 
-def ask_llm(llm: dict, ca: str, messages: list, max_tokens: int = 8000, secrets: dict | None = None) -> str:
+def ask_llm(llm: dict, ca: str, messages: list, max_tokens: int = 8000, secrets: dict | None = None, whole: bool = False) -> str:
+    """답을 스트리밍으로 받는다. whole 이면 답이 길이 한도에서 잘렸을 때 오류로 알린다."""
     base, secrets = llm["base_url"].rstrip("/"), secrets or {}
     if not base.startswith("https://") and not re.match(r"http://(127\.0\.0\.1|localhost)[:/]", base):
         raise OntologyError(tr("LLM 주소는 https:// 로 시작해야 합니다."))
@@ -250,27 +251,67 @@ def ask_llm(llm: dict, ca: str, messages: list, max_tokens: int = 8000, secrets:
     if not auto and exp and exp < time.time():
         raise OntologyError(tr("LLM 토큰이 만료되었습니다. 관리 > LLM 에서 새 토큰을 입력하세요."))
 
-    def post(url, t):
-        return requests.post(url + "/chat/completions", timeout=240, verify=ca_verify(ca), allow_redirects=False,
+    def post(url, t, n=max_tokens):              # 제한 시간은 전체가 아니라 다음 조각이 올 때까지의 시간이다
+        return requests.post(url + "/chat/completions", timeout=(20, 240), verify=ca_verify(ca), allow_redirects=False, stream=True,
                              headers={"Authorization": f"Bearer {t}"},
-                             json={"model": llm["model"], "messages": messages, "temperature": 0, "max_tokens": max_tokens})
+                             json={"model": llm["model"], "messages": messages, "temperature": 0, "max_tokens": n, "stream": True})
+    r = None
     try:
         r = post(base, tok)
         if r.status_code == 401 and auto:
+            r.close()
             tok = cdp_token(llm, ca, secrets, force=True)
             r = post(base, tok)
         if r.status_code == 404 and base.endswith("/v1") and not base.endswith("/openai/v1"):
-            r = post(base[:-3] + "/openai/v1", tok)      # KServe 는 OpenAI API 가 /openai/v1 아래에 있다
+            r.close()
+            base = base[:-3] + "/openai/v1"      # KServe 는 OpenAI API 가 /openai/v1 아래에 있다
+            r = post(base, tok)
+        if r.status_code == 400 and max_tokens > 8000:
+            r.close()
+            r = post(base, tok, 8000)            # 모델의 문맥 길이가 짧으면 답 길이를 줄여 다시 요청한다
+        if r.status_code in (301, 302, 303, 307, 401, 403):
+            raise OntologyError(tr("LLM 인증 실패 (HTTP {0}): 토큰이 만료되었거나 이 엔드포인트에 권한이 없습니다.", r.status_code))
+        if r.status_code != 200:
+            raise OntologyError(tr("LLM 호출 실패 (HTTP {0}): {1}", r.status_code, r.text[:300]))
+        text, end = _read_answer(r)
     except requests.RequestException as e:
         raise OntologyError(tr("LLM 연결 실패: {0}", type(e).__name__)) from e
-    if r.status_code in (301, 302, 303, 307, 401, 403):
-        raise OntologyError(tr("LLM 인증 실패 (HTTP {0}): 토큰이 만료되었거나 이 엔드포인트에 권한이 없습니다.", r.status_code))
-    if r.status_code != 200:
-        raise OntologyError(tr("LLM 호출 실패 (HTTP {0}): {1}", r.status_code, r.text[:300]))
-    try:
-        return r.json()["choices"][0]["message"].get("content") or ""
-    except (ValueError, KeyError, IndexError) as e:
+    except (ValueError, KeyError, IndexError, TypeError, AttributeError) as e:
+        if isinstance(e, OntologyError):
+            raise
         raise OntologyError(tr("LLM 응답 형식이 OpenAI 와 다릅니다. 엔드포인트 주소를 확인하세요.")) from e
+    finally:
+        if r is not None:
+            r.close()
+    if whole and end == "length":
+        raise OntologyError(tr("LLM 답이 길이 한도에서 잘렸습니다. 대상 테이블이나 문서를 나눠 다시 시도하세요."))
+    return text
+
+
+def _read_answer(r) -> tuple:
+    """(답, 끝난 이유). 스트리밍을 지원하지 않는 서버가 한 번에 보낸 JSON 도 읽는다."""
+    if "text/event-stream" not in r.headers.get("Content-Type", ""):
+        c = r.json()["choices"][0]
+        return c["message"].get("content") or "", c.get("finish_reason")
+    out, end, limit = [], None, time.time() + 1200
+    for line in r.iter_lines():
+        if time.time() > limit:
+            raise OntologyError(tr("LLM 답이 20분 안에 끝나지 않아 중단했습니다."))
+        if not line.startswith(b"data:"):
+            continue
+        data = line[5:].strip()
+        if data == b"[DONE]":
+            end = end or "stop"
+            break
+        d = json.loads(data)
+        if d.get("error"):
+            raise OntologyError(tr("LLM 호출 실패 (HTTP {0}): {1}", r.status_code, str(d["error"])[:300]))
+        for c in d.get("choices") or []:
+            out.append((c.get("delta") or {}).get("content") or "")
+            end = c.get("finish_reason") or end
+    if end is None:
+        raise OntologyError(tr("LLM 답이 중간에 끊겼습니다. 다시 시도하세요."))
+    return "".join(out), end
 
 
 def parse_json(text: str) -> dict:
@@ -433,26 +474,48 @@ def join_docs(docs: list, limit: int) -> tuple:
     return "\n\n".join(f"### {d['name']}\n{out[d['name']]}" for d in docs), cut
 
 
+def unread(d: dict) -> str:
+    """표에서 이미 읽은 줄을 뺀 나머지 글. 알아보지 못한 시트는 LLM 이 읽도록 남긴다."""
+    done = {x.get("evidence") for v in (d.get("raw") or {}).values() for x in v}
+    if not done:
+        return d["text"]
+    out = []
+    for part in d["text"].split("\n\n"):
+        lines = part.split("\n")
+        rest = [x for x in lines if x not in done]
+        if len(rest) == len(lines) or len(rest) > 3:     # 시트 이름, 제목, 머리글만 남으면 보내지 않는다
+            out.append("\n".join(rest))
+    return "\n\n".join(out).strip()
+
+
 def propose(llm: dict, ca: str, docs: list, tables: list, known: list, secrets: dict | None = None) -> dict:
     if not tables:
         raise OntologyError(tr("매핑할 테이블을 하나 이상 고르세요."))
     notes, doc = [], "\n".join(d["text"] for d in docs)
+    sheets = {k: [x for d in docs for x in (d.get("raw") or {}).get(k, [])] for k in ("tags", "terms", "relations", "policies")}
     if llm.get("base_url") and llm.get("model"):
-        text, cut = join_docs(docs, MAX_DOC)
+        left = [{"name": d["name"], "text": t} for d in docs if (t := unread(d))]
+        text, cut = join_docs(left, MAX_DOC)
         if cut:
             notes.append(tr("문서가 길어 LLM 에는 앞부분만 보냈습니다: {0} (모두 합쳐 {1:,}자까지)", ', '.join(cut), MAX_DOC))
         schema = "\n".join(f"{t['db']}.{t['table']}: " + ", ".join(
             f"{c['name']} {c['type']}" + (f"({c['comment']})" if c["comment"] else "") for c in t["columns"]) for t in tables)
         have = "\n".join(f"- {k['name']}: {_s(k['description'], 150)}" for k in known[:300]) or "(없음)"
+        read = "\n".join([f"- 태그: {x['table']}{'.' + x['column'] if x['column'] else ''} = {x['classification']}" for x in sheets["tags"]]
+                         + [f"- 권한: {x['classification']} {x['kind']} {x['who']}" for x in sheets["policies"]]
+                         + [f"- 관계: {x['from']} → {x['to']}" for x in sheets["relations"]]
+                         + (["- 용어: " + ", ".join(x["name"] for x in sheets["terms"])] if sheets["terms"] else []))[:12_000]
+        if read:
+            read = ("\n\n[표에서 이미 읽은 항목]\n아래 태그, 권한, 관계, 용어는 이미 등록했으니 tags, policies, relations, terms 에 다시 쓰지 마세요. "
+                    "업무지시서에만 있는 것만 쓰세요. 단, 아래 태그 이름 중 [이미 있는 분류]에 없는 것은 classifications 에 설명을 쓰세요.\n" + read)
         raw = parse_json(ask_llm(llm, ca, [{"role": "system", "content": PROMPT + (PROMPT_EN if lang() == "en" else "")}, {"role": "user", "content":
-                         f"[이미 있는 분류]\n{have}\n\n[테이블]\n{schema}\n\n[업무지시서]\n{text}"}], secrets=secrets))
+                         f"[이미 있는 분류]\n{have}\n\n[테이블]\n{schema}{read}\n\n[업무지시서]\n{text}"}], 16_000, secrets, whole=True)) if text else {}
         method = "llm"
     else:
         # 표로 읽은 Excel 은 다시 문장으로 훑지 않는다 (이름이 같은 다른 테이블의 컬럼까지 잡힌다)
         prose = "\n".join(d["text"] for d in docs if not any((d.get("raw") or {}).values()))
         raw, method = by_rules(prose, tables, known), "rules"
         notes.append(tr("LLM 이 설정되지 않아 컬럼명과 핵심어가 같은 문장에 나오는 경우만 찾았습니다."))
-    sheets = {k: [x for d in docs for x in (d.get("raw") or {}).get(k, [])] for k in ("tags", "terms", "relations", "policies")}
     n = sum(map(len, sheets.values()))
     if n:
         notes.append(tr("Excel 표에서 {0}건을 그대로 읽었습니다 (용어 {1}, 태그 {2}, 관계 {3}, 권한 {4}).", n, len(sheets['terms']), len(sheets['tags']), len(sheets['relations']), len(sheets['policies'])))
