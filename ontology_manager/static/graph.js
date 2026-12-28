@@ -51,6 +51,18 @@ function layout(nodes, edges) {                     // N→1 방향으로 왼쪽
   return { pos, via, w: Math.max(400, ...xs.map(p => p.x + NW + 60)), h: Math.max(160, ...xs.map(p => p.y + NH + 20)), top: off.length ? top : 0 };
 }
 
+// Atlas 의 타입 이름 대신 무슨 작업이었는지로 풀어 쓴다. kind: flow 실제 흐름, place 테이블이 저장된 곳, temp 적재하며 잠깐 만든 것
+function lineageWork(r, table, src) {
+  const file = ['hdfs_path', 'fs_path'].includes(r.type) || r.type.startsWith('ozone_'), engine = { impala_process: 'Impala', hive_process: 'Hive', spark_process: 'Spark', sqoop_process: 'Sqoop' }[r.via] || '', [db, name] = table.split('.');
+  if (/\.stg_\d{14}_[0-9a-f]{8}$/.test(r.name)) return { kind: 'temp', label: T('임시 테이블'), cls: '', note: T('Impala INSERT 로 옮김') };
+  if (file && /\/\d{14}_[0-9a-f]{8}$/.test(r.name)) return { kind: 'temp', label: T('임시 폴더'), cls: '', note: T('변환한 Parquet 파일') };
+  if (file && r.name.toLowerCase().endsWith(`/${db}.db/${name}`)) return { kind: 'place', label: T('저장 위치'), cls: '', note: T('이 테이블의 데이터 파일이 있는 곳') };
+  if (src['src:' + r.name]) return { kind: 'flow', label: T('파일 적재'), cls: 'ok', note: T`${r.name.startsWith('ofs://') ? 'Ozone' : 'HDFS'} 원본 파일을 이 앱으로 적재` };
+  if (file) return { kind: 'flow', label: T('폴더 연결'), cls: 'warn', note: engine ? T`${engine} 외부 테이블` : r.via };
+  if (engine) return { kind: 'flow', label: engine + ' SQL', cls: 'warn', note: T('쿼리로 데이터를 옮김') };
+  return { kind: 'flow', label: r.via && r.via !== 'Process' ? r.via : T('기타 작업'), cls: '', note: r.type };
+}
+
 async function pageGraph(box) {
   const err = h('div'), stage = h('div'); put(box, err, stage, h('div', { class: 'next', style: 'margin-top:14px' }, btn(T('다음: 권한 설정'), () => go('perm', 'make'), { cls: 'pri' })));
   try { G.scopes = G.scopes || await api('graph/scopes'); } catch (e) { fail(err, e); return; }
@@ -70,10 +82,10 @@ async function pageGraph(box) {
     put(wait, d.cut ? msg('warn', T`테이블이 많아 앞의 ${d.limit}개만 표시합니다. 작업에 필요한 테이블만 담아 '이 작업의 테이블' 로 보면 모두 볼 수 있습니다.`) : null, d.missing.length ? msg('warn', T('Atlas 에 아직 없는 테이블: ') + d.missing.join(', ')) : null,
       h('div', { class: 'gwrap' }, h('div', { class: 'gmain' }, h('section', { class: 'card' }, h('div', { class: 'glegend' }, toggles, h('span', { class: 'grow' }), btn('−', () => size(-1), { cls: 'sm' }), btn(T('전체 보기'), () => { zoom = Math.max(.2, Math.min(canvas.clientWidth / lay.w, canvas.clientHeight / lay.h, 1.15)); svg.setAttribute('width', lay.w * zoom); svg.setAttribute('height', lay.h * zoom); }, { cls: 'sm' }), btn('+', () => size(1), { cls: 'sm' })), canvas), bottom), grip('ggrip', 'gsidew', -1), side));
     let seen = 0; new ResizeObserver(() => { if (svg && !zoom && Math.abs(canvas.clientWidth - seen) > 2) { seen = canvas.clientWidth; size(0); } }).observe(canvas);
-    let svg, lay, els = {}, picked = null;
+    let svg, lay, els = {}, picked = null, over = null;
     function size(s) { zoom = s ? Math.max(.4, Math.min(2.5, (zoom || Math.min(1.15, Math.max(.82, canvas.clientWidth / lay.w))) * (s > 0 ? 1.2 : 1 / 1.2))) : 0; const k = zoom || Math.min(1.15, Math.max(.82, canvas.clientWidth / lay.w)); svg.setAttribute('width', lay.w * k); svg.setAttribute('height', lay.h * k); }
     function paint() {
-      const es = d.edges.filter(e => show[e.kind]); lay = layout([...d.nodes, ...(show.lineage ? srcs : [])], es); els = { n: {}, e: [] };
+      const es = d.edges.filter(e => show[e.kind] && !src[e.from]); lay = layout(d.nodes, es); over = null; els = { n: {}, e: [] };
       const mk = (id, c) => v('marker', { id, viewBox: '0 0 8 8', refX: 7, refY: 4, markerWidth: 7, markerHeight: 7, orient: 'auto-start-reverse' }, v('path', { d: 'M0 0L8 4L0 8z', fill: c }));
       svg = v('svg', { viewBox: `0 0 ${lay.w} ${lay.h}`, role: 'group', 'aria-label': T('온톨로지 그래프'), onclick: e => { if (e.target === svg) guide(); } }, v('defs', {}, mk('a-relation', '#5455f0'), mk('a-guess', '#8a87a8'), mk('a-lineage', '#ec622e')));
       const lines = v('g'), labels = v('g'), few = es.length <= 45, pair = {};
@@ -100,41 +112,47 @@ async function pageGraph(box) {
           tags || terms ? v('text', { x: NW - 9, y: 37, class: 't3', 'text-anchor': 'end' }, terms ? T`용어 ${terms}` : T`태그 ${tags}`) : null);
         els.n[n.id] = g; svg.append(g);
       }
-      for (const s of show.lineage ? srcs : []) {
-        const p = lay.pos[s.id], parts = s.uri.split('/'), open = () => pickSource(s.id);
-        const g = v('g', { class: 'gn src', transform: `translate(${p.x} ${p.y})`, tabindex: 0, role: 'button', 'aria-label': T('원본 파일') + ' ' + s.uri, onclick: open, onkeydown: e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); open(); } } }, v('title', {}, s.uri),
-          v('rect', { width: NW, height: NH, rx: 3 }), v('text', { x: 10, y: 19, class: 't1' }, cut(parts.at(-1), 17)), v('text', { x: 10, y: 37, class: 't2' }, cut((s.uri.startsWith('ofs://') ? 'Ozone' : 'HDFS') + ' · ' + (parts.at(-2) || '/'), 21)));
-        els.n[s.id] = g; svg.append(g);
-      }
-      svg.append(labels); put(canvas, svg); size(0); if (picked) light(picked);
+      svg.append(labels); put(canvas, svg); size(0); if (picked) { light(picked); if (picked.main) drawSources(picked.main); }
     }
-    function light(set, edges) { picked = set; for (const [id, g] of Object.entries(els.n)) { g.classList.toggle('dim', !!set && !set.has(id)); g.classList.toggle('sel', !!set && set.main === id); }
+    function drawSources(id) {                  // 테이블 아래에 겹쳐 그려 다른 테이블의 자리는 그대로 둔다
+      const mine = show.lineage ? d.edges.filter(e => e.to === id && src[e.from]).map(e => src[e.from]) : [], at = lay.pos[id]; if (!mine.length || !at) return;
+      const some = mine.slice(0, 5), y = i => at.y + NH + 30 + i * (NH + 8); over = v('g');
+      over.append(v('path', { d: `M${at.x + NW / 2} ${y(0)}L${at.x + NW / 2} ${at.y + NH}`, class: 'gl lineage', 'marker-end': 'url(#a-lineage)' }));
+      some.forEach((s, i) => { const parts = s.uri.split('/'), open = () => pickSource(s.id);
+        over.append(v('g', { class: 'gn src', transform: `translate(${at.x} ${y(i)})`, tabindex: 0, role: 'button', 'aria-label': T('원본 파일') + ' ' + s.uri, onclick: open, onkeydown: e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); open(); } } }, v('title', {}, s.uri),
+          v('rect', { width: NW, height: NH, rx: 3 }), v('text', { x: 10, y: 19, class: 't1' }, cut(parts.at(-1), 17)), v('text', { x: 10, y: 37, class: 't2' }, cut((s.uri.startsWith('ofs://') ? 'Ozone' : 'HDFS') + ' · ' + (parts.at(-2) || '/'), 21)))); });
+      if (mine.length > some.length) over.append(v('text', { x: at.x + 10, y: y(some.length) + 8, class: 'gnote' }, T`외 ${mine.length - some.length}개`));
+      svg.append(over); const need = y(some.length) + 14; if (need > lay.h) { lay.h = need; svg.setAttribute('viewBox', `0 0 ${lay.w} ${lay.h}`); size(0); }
+    }
+    function light(set, edges) { picked = set; if (over) { over.remove(); over = null; } for (const [id, g] of Object.entries(els.n)) { g.classList.toggle('dim', !!set && !set.has(id)); g.classList.toggle('sel', !!set && set.main === id); }
       for (const [e, line, lab] of els.e) { const on = !set || (edges ? edges.includes(e) : set.main ? e.from === set.main || e.to === set.main : set.has(e.from) && set.has(e.to)); line.classList.toggle('dim', !on); if (lab) { lab.classList.toggle('dim', !on); lab.classList.toggle('loud', on && !!set); } } }
-    function search(q) { if (!q) { light(null); return; } light(new Set(d.nodes.filter(n => [n.id, n.comment, ...n.terms, ...n.tags.map(t => t.name), ...n.columns.flatMap(c => [c.name, c.comment, ...c.terms, ...c.tags.map(t => t.name)])].some(x => String(x).toLowerCase().includes(q))).map(n => n.id).concat(srcs.filter(s => s.uri.toLowerCase().includes(q)).map(s => s.id)))); }
+    function search(q) { if (!q) { light(null); return; } light(new Set(d.nodes.filter(n => [n.id, n.comment, ...n.terms, ...n.tags.map(t => t.name), ...n.columns.flatMap(c => [c.name, c.comment, ...c.terms, ...c.tags.map(t => t.name)])].some(x => String(x).toLowerCase().includes(q))).map(n => n.id).concat(d.edges.filter(e => src[e.from] && src[e.from].uri.toLowerCase().includes(q)).map(e => e.to)))); }
     const dl = rows => h('dl', {}, rows.filter(([, x]) => x != null && x !== '').map(([k, x]) => [h('dt', {}, k), h('dd', {}, x)]));
-    function guide() { light(null); put(side, h('h3', {}, T('읽는 법')), dl([[T('상자'), T('테이블입니다. 누르면 컬럼, 분류(태그), 용어, 권한 정책, 리니지가 나옵니다. 보라색 상자는 업무 용어가 연결된 테이블입니다.')], [T('보라색 선'), T('등록된 키 관계입니다. 화살표는 키가 가리키는 방향(N→1)입니다.')], [T('점선'), T('컬럼 이름과 타입이 같아 추정한 관계입니다. 눌러서 확인한 뒤 등록할 수 있습니다.')], [T('주황색 선'), T('데이터가 흘러간 방향(리니지)입니다.')], [T('점선 상자'), T('테이블에 적재한 원본 파일입니다.')]]),
+    function guide() { light(null); put(side, h('h3', {}, T('읽는 법')), dl([[T('상자'), T('테이블입니다. 누르면 컬럼, 분류(태그), 용어, 권한 정책, 리니지가 나옵니다. 보라색 상자는 업무 용어가 연결된 테이블입니다.')], [T('보라색 선'), T('등록된 키 관계입니다. 화살표는 키가 가리키는 방향(N→1)입니다.')], [T('점선'), T('컬럼 이름과 타입이 같아 추정한 관계입니다. 눌러서 확인한 뒤 등록할 수 있습니다.')], [T('주황색 선'), T('데이터가 흘러간 방향(리니지)입니다.')], [T('점선 상자'), T('적재한 원본 파일입니다. 테이블을 누르면 나옵니다.')]]),
       h('h3', {}, T('등록 현황')), dl([[T('테이블'), d.nodes.length + T('개')], [T('컬럼'), nCols.toLocaleString() + T('개')], [T('태그'), new Set(d.nodes.flatMap(n => Object.keys(allTags(n)))).size + T('종')], [T('관계'), T`등록 ${cnt('relation')} · 추정 ${cnt('guess')}` + (d.outside ? T` · 범위 밖 테이블을 가리키는 관계 ${d.outside}` : '')]])); }
     const tagList = ts => ts.length ? ts.map(t => h('span', { class: 'tag', title: Object.entries(t.attributes).map(([k, x]) => `${k}=${x}`).join(', ') + (t.own ? '' : T(' (전파된 태그)')) }, t.name)) : null;
     function pickSource(id) {
-      const to = d.edges.filter(e => e.from === id), near = new Set([id, ...to.map(e => e.to)]); near.main = id; light(near); side.scrollTop = 0;
+      const to = d.edges.filter(e => e.from === id); side.scrollTop = 0;
       put(side, h('h3', {}, T('원본 파일')), h('div', { class: 'code', style: 'overflow-wrap:anywhere' }, src[id].uri), h('h4', {}, T('적재한 테이블')), to.map(e => h('button', { type: 'button', class: 'glink', onclick: () => pickNode(e.to) }, e.to)));
     }
     function pickNode(id) {
-      if (src[id]) { pickSource(id); return; }
-      const n = by[id], near = new Set([id, ...d.edges.filter(e => show[e.kind] && (e.from === id || e.to === id)).flatMap(e => [e.from, e.to])]); near.main = id; light(near);
+      const n = by[id], near = new Set([id, ...d.edges.filter(e => show[e.kind] && (e.from === id || e.to === id)).flatMap(e => [e.from, e.to])]); near.main = id; light(near); drawSources(id); const from = d.edges.filter(e => e.to === id && src[e.from]);
       const pol = h('div', {}, h('span', { class: 'spin' })), lin = h('div', {}, h('span', { class: 'spin' })), rel = d.edges.filter(e => e.kind !== 'lineage' && (e.from === id || e.to === id));
       put(side, h('h3', {}, n.comment || short(id)), h('div', { class: 'code' }, id), dl([[T('소유자'), n.owner], [T('형식'), n.iceberg ? 'Iceberg' : null]]),
+        from.length ? [h('h4', {}, T('원본 파일')), from.map(e => h('button', { type: 'button', class: 'glink', onclick: () => pickSource(e.from) }, src[e.from].uri))] : null,
         h('h4', {}, T('분류 · 태그')), n.tags.length ? tagList(n.tags) : h('p', { class: 'none' }, T('테이블에 직접 붙은 태그가 없습니다.')), h('h4', {}, T('업무 용어')), n.terms.length ? n.terms.map(t => h('span', { class: 'tag ok' }, t)) : h('p', { class: 'none' }, T('연결된 용어가 없습니다.')),
         h('h4', {}, T`컬럼 ${n.columns.length}`), h('div', { class: 'gcols' }, table([T('컬럼'), T('타입'), T('태그 · 용어')], n.columns.map(c => [h('td', {}, h('span', { class: 'code' }, c.name), c.comment ? h('div', { class: 'quote' }, c.comment) : null), h('td', { class: 'code' }, c.type), h('td', {}, tagList(c.tags), c.terms.map(t => h('span', { class: 'tag ok' }, t)))]))),
         h('h4', {}, T`관계 ${rel.length}`), rel.length ? rel.map(e => h('button', { type: 'button', class: 'glink', onclick: () => pickEdge(e) }, h('i', { class: 'ln ' + e.kind }), `${short(e.from)}.${e.from_column} → ${short(e.to)}.${e.to_column}`)) : h('p', { class: 'none' }, T('이 범위에 이어진 테이블이 없습니다.')),
         h('h4', {}, T('권한 정책 (Ranger)')), pol, h('h4', {}, T('리니지')), lin);
       side.scrollTop = 0;
       (G.pol[id] = G.pol[id] || api('graph/policies', { table: id, tags: allTags(n) })).then(ps => put(pol, ps.length ? ps.map(p => h('details', { class: 'gpol', open: p.source === '태그' }, h('summary', {}, h('span', { class: 'tag ' + (p.source === '태그' ? 'warn' : '') }, T(p.source)), p.name, p.enabled ? '' : T(' (꺼짐)')), h('div', { class: 'quote' }, `${p.type} · ${p.target}`), p.items.map(x => h('div', {}, x)))) : h('p', { class: 'none' }, T('이 테이블에 걸리는 정책이 없습니다.')))).catch(e => { delete G.pol[id]; put(pol, msg('bad', e.message)); });
-      (G.lin[id] = G.lin[id] || api('graph/lineage?guid=' + encodeURIComponent(n.guid))).then(l => { const list = (t, rows) => [h('div', { class: 'glh' }, `${t} ${rows.length}`), rows.map(r => { const k = r.name.toLowerCase(), here = by[k]; return h('div', { class: 'glr', style: `padding-left:${(r.hop - 1) * 14}px` }, here ? h('button', { type: 'button', class: 'glink', onclick: () => pickNode(k) }, r.name) : h('span', { class: 'code' }, r.name), h('span', { class: 'quote' }, ` ${r.type}${r.via ? ' · ' + r.via : ''}${r.deleted ? T(' · 삭제됨') : ''}`)); })];
-        put(lin, l.up.length || l.down.length ? [list(T('↑ 원천'), l.up), list(T('↓ 사용처'), l.down)] : h('p', { class: 'none' }, T('기록된 데이터 흐름이 없습니다.'))); }).catch(e => { delete G.lin[id]; put(lin, msg('bad', e.message)); });
+      (G.lin[id] = G.lin[id] || api('graph/lineage?guid=' + encodeURIComponent(n.guid))).then(l => { const one = r => { const k = r.name.toLowerCase(), w = lineageWork(r, id, src);
+          return h('div', { class: 'glr', style: 'margin-bottom:6px', title: `Atlas: ${r.type}${r.via ? ' · ' + r.via : ''}` }, w.kind === 'place' ? null : h('span', { class: 'tag ' + w.cls }, w.label), by[k] ? h('button', { type: 'button', class: 'glink', onclick: () => pickNode(k) }, r.name) : h('span', { class: 'code', style: 'min-width:0;overflow-wrap:anywhere' }, r.name), h('span', { class: 'quote' }, w.note + (r.deleted ? T(' · 삭제됨') : ''))); };
+        const part = rows => rows.reduce((a, r) => { a[lineageWork(r, id, src).kind].push(r); return a; }, { flow: [], place: [], temp: [] }), up = part(l.up), down = part(l.down), place = [...up.place, ...down.place], temp = [...up.temp, ...down.temp];
+        const list = (t, rows) => [h('div', { class: 'glh' }, `${t} ${rows.length}`), rows.map(one)];
+        put(lin, l.up.length || l.down.length ? [list(T('↑ 원천'), up.flow), list(T('↓ 사용처'), down.flow), place.length ? [h('div', { class: 'glh' }, T('저장 위치')), place.map(one)] : null, temp.length ? more(T`적재 중 거친 임시 단계 ${temp.length}`, temp.map(one)) : null] : h('p', { class: 'none' }, T('기록된 데이터 흐름이 없습니다.'))); }).catch(e => { delete G.lin[id]; put(lin, msg('bad', e.message)); });
     }
     function pickEdge(e) {
-      if (src[e.from]) { pickSource(e.from); return; }
       light(new Set([e.from, e.to]), [e]); const box2 = h('div');
       put(side, h('h3', {}, e.label || KIND[e.kind]), dl([[T('종류'), KIND[e.kind]], [T('가리키는 쪽'), h('button', { type: 'button', class: 'glink', onclick: () => pickNode(e.from) }, e.from + (e.from_column ? '.' + e.from_column : ''))], [T('기준이 되는 쪽'), h('button', { type: 'button', class: 'glink', onclick: () => pickNode(e.to) }, e.to + (e.to_column ? '.' + e.to_column : ''))], [T('Atlas 태그'), e.tag]]),
         e.kind === 'lineage' ? null : [h('h4', {}, T('조인 조건')), h('pre', {}, `${e.from}.${e.from_column}\n  = ${e.to}.${e.to_column}`)], e.kind === 'guess' ? guessForm(e, box2) : null,
