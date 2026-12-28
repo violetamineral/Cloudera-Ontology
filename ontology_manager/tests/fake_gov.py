@@ -16,6 +16,7 @@ class Gov:
     def __init__(self):
         self.classes = {"PII": {"name": "PII", "description": "개인정보", "superTypes": []}}
         self.tables, self.glossaries, self.terms, self.policies, self.calls, self.llm = {}, [], {}, [], [], {}
+        self.extra = {}
         self.hive, self.query = [], {}
         self.iceberg_type = True
         self.llm_token, self.cdp_public, self.issued = "", None, 0
@@ -92,6 +93,22 @@ class Gov:
         if p.startswith("/atlas/v2/types/classificationdef/name/"):
             c = self.classes.get(p.rsplit("/", 1)[1])
             return (200, c) if c else (404, {"errorMessage": "not found"})
+        if p == "/atlas/v2/entity/bulk" and m == "POST":
+            ids = {}
+            for e in b["entities"]:
+                q = e["attributes"]["qualifiedName"]
+                old = next((g for g, x in self.extra.items() if x["attributes"]["qualifiedName"] == q), None)
+                ids[e["guid"]] = old or f"x{len(self.extra)}"
+                self.extra[ids[e["guid"]]] = {**e, "guid": ids[e["guid"]], "status": "ACTIVE"}
+            for e in b["entities"]:
+                for r in e["attributes"].get("inputs") or []:
+                    r["guid"] = ids[r["guid"]]
+            return 200, {}
+        if p == "/atlas/v2/entity/bulk" and self.query["guid"][0] in self.extra:
+            return 200, {"entities": [self.extra[g] for g in self.query["guid"]]}
+        if p == "/atlas/v2/search/basic" and b["typeName"] == "Process":
+            want = b["entityFilters"]["criterion"][0]["attributeValue"]
+            return 200, {"entities": [x for x in self.extra.values() if x["typeName"] == "Process" and x["attributes"]["qualifiedName"].startswith(want)]}
         if p == "/atlas/v2/entity/bulk":
             ts = [(n, t) for n, t in self.tables.items() if t["guid"] in self.query["guid"]]
             ref = lambda g: {"guid": g, "entityStatus": "ACTIVE", "relationshipStatus": "ACTIVE", "displayText": g}  # noqa: E731
