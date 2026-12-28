@@ -18,7 +18,7 @@
 
 ## 화면 언어
 
-크롬 언어가 한국어면 한국어로, 그 밖에는 영어로 보입니다. 주소 끝에 `?lang=ko` 또는 `?lang=en` 을 붙이면 그 언어로 열립니다.
+오른쪽 위 화면 설정 메뉴에서 한국어와 English 를 바꿀 수 있고, 고른 언어는 이 브라우저에 저장됩니다. 고르지 않았으면 크롬 언어가 한국어일 때 한국어로, 그 밖에는 영어로 보입니다. 주소 끝에 `?lang=ko` 또는 `?lang=en` 을 붙이면 저장된 언어보다 먼저 적용됩니다.
 
 - 화면 문구는 `static/en.js`, 서버 메시지는 `messages_en.json` 에 한국어 문장을 키로 하는 영어 문장이 있습니다. 새 문구는 `T('문장')`(화면) 이나 `tr("문장")`(서버) 로 쓰고 두 파일에 영어를 더하세요. 빠진 문장은 `tests/test_i18n.py` 가 찾습니다.
 - LLM 이 만드는 태그 설명과 이미지 설명도 화면 언어로 씁니다. 이미 저장된 작업, 용어, 문서 등급 이름 같은 자료는 번역하지 않습니다.
@@ -95,7 +95,7 @@ A CAI Application that takes you from loading data to ontology setup, access con
 
 ## Display language
 
-The app is shown in Korean when Chrome is set to Korean, and in English otherwise. Add `?lang=ko` or `?lang=en` to the address to open it in that language.
+Switch between 한국어 and English in the Display settings menu at the top right; the choice is saved in this browser. Until you choose, the app is shown in Korean when Chrome is set to Korean, and in English otherwise. `?lang=ko` or `?lang=en` in the address takes priority over the saved choice.
 
 - English text is keyed by the Korean sentence: `static/en.js` for the screens and `messages_en.json` for server messages. Write new text as `T('sentence')` (screens) or `tr("sentence")` (server) and add the English to these files. `tests/test_i18n.py` finds missing sentences.
 - Tag descriptions and image descriptions written by the LLM also follow the display language. Saved data such as existing tasks, terms and document level names is not translated.
