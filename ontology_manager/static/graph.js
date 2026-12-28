@@ -52,7 +52,7 @@ function layout(nodes, edges) {                     // N→1 방향으로 왼쪽
 }
 
 async function pageGraph(box) {
-  const err = h('div'), stage = h('div'); put(box, err, stage);
+  const err = h('div'), stage = h('div'); put(box, err, stage, h('div', { class: 'next', style: 'margin-top:14px' }, btn(T('다음: 권한 설정'), () => go('perm', 'make'), { cls: 'pri' })));
   try { G.scopes = G.scopes || await api('graph/scopes'); } catch (e) { fail(err, e); return; }
   const show = { relation: true, guess: true, lineage: true }; let zoom = 0;
   await draw();
@@ -63,7 +63,7 @@ async function pageGraph(box) {
     let d; try { d = await loadGraph(wait, G.scope, fresh === true); } catch (e) { fail(wait, e); return; }
     if (!d.nodes.length) { put(wait, card(T('온톨로지 그래프'), h('div', { class: 'empty' }, G.scope ? T('이 DB 에는 Atlas 에 등록된 테이블이 없습니다.') : T('이 작업의 테이블이 없거나 아직 Atlas 에 나타나지 않았습니다. 위에서 DB 를 골라 볼 수 있습니다.')))); return; }
     const by = Object.fromEntries(d.nodes.map(n => [n.id, n])), side = h('aside', { class: 'gside', 'aria-live': 'polite' }), canvas = h('div', { class: 'gcanvas' }), bottom = h('div');
-    const nCols = d.nodes.reduce((a, n) => a + n.columns.length, 0), cnt = k => d.edges.filter(e => e.kind === k).length;
+    const nCols = d.nodes.reduce((a, n) => a + n.columns.length, 0), cnt = k => d.edges.filter(e => e.kind === k).length, srcs = d.sources || [], src = Object.fromEntries(srcs.map(s => [s.id, s]));
     const find = h('input', { type: 'text', placeholder: T('테이블, 컬럼, 태그, 용어 검색'), 'aria-label': T('그래프 검색'), oninput: e => search(e.target.value.trim().toLowerCase()) });
     add(bar, [h('span', { class: 'grow' }), h('span', { class: 'chips' }, [[T('테이블'), d.nodes.length], [T('컬럼'), nCols], [T('관계'), cnt('relation')], [T('리니지'), cnt('lineage')]].map(([t, n]) => h('span', { class: 'pill' }, t, ' ', h('b', {}, n.toLocaleString())))), find]);
     const toggles = Object.entries(KIND).map(([k, t]) => { const c = check('', show[k], x => { show[k] = x; paint(); }); c.append(h('i', { class: 'ln ' + k }), `${t} ${cnt(k)}`); return c; });
@@ -73,7 +73,7 @@ async function pageGraph(box) {
     let svg, lay, els = {}, picked = null;
     function size(s) { zoom = s ? Math.max(.4, Math.min(2.5, (zoom || Math.min(1.15, Math.max(.82, canvas.clientWidth / lay.w))) * (s > 0 ? 1.2 : 1 / 1.2))) : 0; const k = zoom || Math.min(1.15, Math.max(.82, canvas.clientWidth / lay.w)); svg.setAttribute('width', lay.w * k); svg.setAttribute('height', lay.h * k); }
     function paint() {
-      const es = d.edges.filter(e => show[e.kind]); lay = layout(d.nodes, es); els = { n: {}, e: [] };
+      const es = d.edges.filter(e => show[e.kind]); lay = layout([...d.nodes, ...(show.lineage ? srcs : [])], es); els = { n: {}, e: [] };
       const mk = (id, c) => v('marker', { id, viewBox: '0 0 8 8', refX: 7, refY: 4, markerWidth: 7, markerHeight: 7, orient: 'auto-start-reverse' }, v('path', { d: 'M0 0L8 4L0 8z', fill: c }));
       svg = v('svg', { viewBox: `0 0 ${lay.w} ${lay.h}`, role: 'group', 'aria-label': T('온톨로지 그래프'), onclick: e => { if (e.target === svg) guide(); } }, v('defs', {}, mk('a-relation', '#5455f0'), mk('a-guess', '#8a87a8'), mk('a-lineage', '#ec622e')));
       const lines = v('g'), labels = v('g'), few = es.length <= 45, pair = {};
@@ -100,16 +100,27 @@ async function pageGraph(box) {
           tags || terms ? v('text', { x: NW - 9, y: 37, class: 't3', 'text-anchor': 'end' }, terms ? T`용어 ${terms}` : T`태그 ${tags}`) : null);
         els.n[n.id] = g; svg.append(g);
       }
+      for (const s of show.lineage ? srcs : []) {
+        const p = lay.pos[s.id], parts = s.uri.split('/'), open = () => pickSource(s.id);
+        const g = v('g', { class: 'gn src', transform: `translate(${p.x} ${p.y})`, tabindex: 0, role: 'button', 'aria-label': T('원본 파일') + ' ' + s.uri, onclick: open, onkeydown: e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); open(); } } }, v('title', {}, s.uri),
+          v('rect', { width: NW, height: NH, rx: 3 }), v('text', { x: 10, y: 19, class: 't1' }, cut(parts.at(-1), 17)), v('text', { x: 10, y: 37, class: 't2' }, cut((s.uri.startsWith('ofs://') ? 'Ozone' : 'HDFS') + ' · ' + (parts.at(-2) || '/'), 21)));
+        els.n[s.id] = g; svg.append(g);
+      }
       svg.append(labels); put(canvas, svg); size(0); if (picked) light(picked);
     }
     function light(set, edges) { picked = set; for (const [id, g] of Object.entries(els.n)) { g.classList.toggle('dim', !!set && !set.has(id)); g.classList.toggle('sel', !!set && set.main === id); }
       for (const [e, line, lab] of els.e) { const on = !set || (edges ? edges.includes(e) : set.main ? e.from === set.main || e.to === set.main : set.has(e.from) && set.has(e.to)); line.classList.toggle('dim', !on); if (lab) { lab.classList.toggle('dim', !on); lab.classList.toggle('loud', on && !!set); } } }
-    function search(q) { if (!q) { light(null); return; } light(new Set(d.nodes.filter(n => [n.id, n.comment, ...n.terms, ...n.tags.map(t => t.name), ...n.columns.flatMap(c => [c.name, c.comment, ...c.terms, ...c.tags.map(t => t.name)])].some(x => String(x).toLowerCase().includes(q))).map(n => n.id))); }
+    function search(q) { if (!q) { light(null); return; } light(new Set(d.nodes.filter(n => [n.id, n.comment, ...n.terms, ...n.tags.map(t => t.name), ...n.columns.flatMap(c => [c.name, c.comment, ...c.terms, ...c.tags.map(t => t.name)])].some(x => String(x).toLowerCase().includes(q))).map(n => n.id).concat(srcs.filter(s => s.uri.toLowerCase().includes(q)).map(s => s.id)))); }
     const dl = rows => h('dl', {}, rows.filter(([, x]) => x != null && x !== '').map(([k, x]) => [h('dt', {}, k), h('dd', {}, x)]));
-    function guide() { light(null); put(side, h('h3', {}, T('읽는 법')), dl([[T('상자'), T('테이블입니다. 누르면 컬럼, 분류(태그), 용어, 권한 정책, 리니지가 나옵니다. 보라색 상자는 업무 용어가 연결된 테이블입니다.')], [T('보라색 선'), T('등록된 키 관계입니다. 화살표는 키가 가리키는 방향(N→1)입니다.')], [T('점선'), T('컬럼 이름과 타입이 같아 추정한 관계입니다. 눌러서 확인한 뒤 등록할 수 있습니다.')], [T('주황색 선'), T('데이터가 흘러간 방향(리니지)입니다.')]]),
+    function guide() { light(null); put(side, h('h3', {}, T('읽는 법')), dl([[T('상자'), T('테이블입니다. 누르면 컬럼, 분류(태그), 용어, 권한 정책, 리니지가 나옵니다. 보라색 상자는 업무 용어가 연결된 테이블입니다.')], [T('보라색 선'), T('등록된 키 관계입니다. 화살표는 키가 가리키는 방향(N→1)입니다.')], [T('점선'), T('컬럼 이름과 타입이 같아 추정한 관계입니다. 눌러서 확인한 뒤 등록할 수 있습니다.')], [T('주황색 선'), T('데이터가 흘러간 방향(리니지)입니다.')], [T('점선 상자'), T('테이블에 적재한 원본 파일입니다.')]]),
       h('h3', {}, T('등록 현황')), dl([[T('테이블'), d.nodes.length + T('개')], [T('컬럼'), nCols.toLocaleString() + T('개')], [T('태그'), new Set(d.nodes.flatMap(n => Object.keys(allTags(n)))).size + T('종')], [T('관계'), T`등록 ${cnt('relation')} · 추정 ${cnt('guess')}` + (d.outside ? T` · 범위 밖 테이블을 가리키는 관계 ${d.outside}` : '')]])); }
     const tagList = ts => ts.length ? ts.map(t => h('span', { class: 'tag', title: Object.entries(t.attributes).map(([k, x]) => `${k}=${x}`).join(', ') + (t.own ? '' : T(' (전파된 태그)')) }, t.name)) : null;
+    function pickSource(id) {
+      const to = d.edges.filter(e => e.from === id), near = new Set([id, ...to.map(e => e.to)]); near.main = id; light(near); side.scrollTop = 0;
+      put(side, h('h3', {}, T('원본 파일')), h('div', { class: 'code', style: 'overflow-wrap:anywhere' }, src[id].uri), h('h4', {}, T('적재한 테이블')), to.map(e => h('button', { type: 'button', class: 'glink', onclick: () => pickNode(e.to) }, e.to)));
+    }
     function pickNode(id) {
+      if (src[id]) { pickSource(id); return; }
       const n = by[id], near = new Set([id, ...d.edges.filter(e => show[e.kind] && (e.from === id || e.to === id)).flatMap(e => [e.from, e.to])]); near.main = id; light(near);
       const pol = h('div', {}, h('span', { class: 'spin' })), lin = h('div', {}, h('span', { class: 'spin' })), rel = d.edges.filter(e => e.kind !== 'lineage' && (e.from === id || e.to === id));
       put(side, h('h3', {}, n.comment || short(id)), h('div', { class: 'code' }, id), dl([[T('소유자'), n.owner], [T('형식'), n.iceberg ? 'Iceberg' : null]]),
@@ -123,6 +134,7 @@ async function pageGraph(box) {
         put(lin, l.up.length || l.down.length ? [list(T('↑ 원천'), l.up), list(T('↓ 사용처'), l.down)] : h('p', { class: 'none' }, T('기록된 데이터 흐름이 없습니다.'))); }).catch(e => { delete G.lin[id]; put(lin, msg('bad', e.message)); });
     }
     function pickEdge(e) {
+      if (src[e.from]) { pickSource(e.from); return; }
       light(new Set([e.from, e.to]), [e]); const box2 = h('div');
       put(side, h('h3', {}, e.label || KIND[e.kind]), dl([[T('종류'), KIND[e.kind]], [T('가리키는 쪽'), h('button', { type: 'button', class: 'glink', onclick: () => pickNode(e.from) }, e.from + (e.from_column ? '.' + e.from_column : ''))], [T('기준이 되는 쪽'), h('button', { type: 'button', class: 'glink', onclick: () => pickNode(e.to) }, e.to + (e.to_column ? '.' + e.to_column : ''))], [T('Atlas 태그'), e.tag]]),
         e.kind === 'lineage' ? null : [h('h4', {}, T('조인 조건')), h('pre', {}, `${e.from}.${e.from_column}\n  = ${e.to}.${e.to_column}`)], e.kind === 'guess' ? guessForm(e, box2) : null,
@@ -145,6 +157,11 @@ async function pageGraph(box) {
   }
 }
 
+function sourceCard(d, names) {              // 이 기능이 생기기 전에 적재한 테이블에 원본을 이어 준다
+  const have = d.edges.filter(e => e.from.startsWith('src:')), list = h('div'), err = h('div', { style: 'margin-top:8px' }), t = sel(names, names[0]), path = text('', { placeholder: '/tmp/iceberg_loader/files/…/data.csv' });
+  const show = () => put(list, have.length ? table([T('원본 파일'), T('테이블')], have.map(e => [h('td', { class: 'code' }, e.from.slice(4)), h('td', { class: 'code' }, e.to)])) : h('div', { class: 'empty' }, T('기록된 원본이 없습니다.'))); show();
+  return card(T('원본 파일'), [h('p', { class: 'lead' }, T('새로 적재하면 원본이 자동으로 기록됩니다. 전에 적재한 테이블은 HDFS 나 Ozone 경로를 직접 연결하세요.')), list, S.me.admin ? h('div', { class: 'row', style: 'margin-top:12px' }, field(T('테이블'), t), field(T('원본 경로'), path, true), btn(T('원본 연결'), async () => { await api('graph/source', { table: t.value, path: path.value }); const from = 'src:' + path.value.trim(); if (!have.some(e => e.from === from && e.to === t.value)) have.push({ from, to: t.value }); path.value = ''; G.data = null; show(); put(err); toast(T('원본을 연결했습니다')); }, { cls: 'pri', box: err })) : null, err]);
+}
 async function pageRelations(box) {
   const err = h('div'), stage = h('div'); put(box, err, stage);
   try { G.scopes = G.scopes || await api('graph/scopes'); } catch (e) { fail(err, e); return; }
@@ -163,6 +180,6 @@ async function pageRelations(box) {
         for (const g of pick) try { await save(g.e.from, g.e.from_column, g.e.to, g.e.to_column, g.name.value); } catch (x) { bad.push(x.message); }
         await draw(true); toast(T`${pick.length - bad.length}건을 등록했습니다`); if (bad.length) fail(err, new Error(bad.join('\n'))); else put(err); }, { cls: 'pri', box: out }))] : h('div', { class: 'empty' }, T('이름과 타입이 같은 키 컬럼을 찾지 못했습니다.'))),
       card(T('직접 연결'), [h('div', { class: 'row' }, field(T('가리키는 테이블 (N)'), a.t), field(T('컬럼'), a.slot), h('span', { class: 'chk' }, '→'), field(T('기준 테이블 (1)'), b.t), field(T('컬럼'), b.slot), field(T('관계 이름 (선택)'), label, true), btn(T('연결'), async () => { const [f, fc] = a.get(), [t, tc] = b.get(); if (f === t && fc === tc) throw new Error(T('같은 컬럼끼리는 연결할 수 없습니다.')); const r = await save(f, fc, t, tc, label.value); toast(r.status === '이미 있음' ? T('이미 등록된 관계입니다') : T('관계를 등록했습니다')); await draw(true); }, { cls: 'pri', box: err }))]),
-      card(T`등록된 관계 ${rel.length}건`, rel.length ? table([T('관계 이름'), T('가리키는 컬럼'), T('기준 컬럼'), T('Atlas 태그')], rel.map(e => [e.label || T('(이름 없음)'), h('td', { class: 'code' }, `${e.from}.${e.from_column}`), h('td', { class: 'code' }, `${e.to}.${e.to_column}`), h('span', { class: 'tag' }, e.tag)])) : h('div', { class: 'empty' }, T('아직 등록된 관계가 없습니다.')), btn(T('그래프로 보기'), () => go('graph', 'view'), { cls: 'sm' })));
+      card(T`등록된 관계 ${rel.length}건`, rel.length ? table([T('관계 이름'), T('가리키는 컬럼'), T('기준 컬럼'), T('Atlas 태그')], rel.map(e => [e.label || T('(이름 없음)'), h('td', { class: 'code' }, `${e.from}.${e.from_column}`), h('td', { class: 'code' }, `${e.to}.${e.to_column}`), h('span', { class: 'tag' }, e.tag)])) : h('div', { class: 'empty' }, T('아직 등록된 관계가 없습니다.')), btn(T('그래프로 보기'), () => go('graph', 'view'), { cls: 'sm' })), sourceCard(d, names));
   }
 }

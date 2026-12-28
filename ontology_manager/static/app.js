@@ -59,9 +59,10 @@ const MENUS = {
   load: [T('데이터 적재'), { bulk: [T('일괄 적재'), pageBulk], single: [T('단건 적재'), pageSingle], docs: [T('문서 적재'), pageDocs] }],
   auto: [T('온톨로지 자동 생성'), { gen: [T('테이블로 자동 생성'), pageAuto], now: [T('적용 현황'), pageStatus] }],
   onto: [T('온톨로지 구성'), { map: [T('업무지시서 매핑'), pageMap], now: [T('적용 현황'), pageStatus] }],
-  perm: [T('권한 설정'), { make: [T('정책 만들기'), pagePolicy], list: [T('정책 현황'), pagePolicies], docs: [T('문서 권한'), pageDocAccess] }],
   graph: [T('온톨로지 그래프'), { view: [T('그래프'), pageGraph], rel: [T('관계 연결'), pageRelations] }],
-  admin: [T('관리'), { impala: ['Impala', settingsPage('impala')], hdfs: ['HDFS', settingsPage('hdfs')], ozone: ['Ozone', settingsPage('ozone')], gov: [T('온톨로지 연결'), settingsPage('gov')], llm: ['LLM', settingsPage('llm')], docs: [T('문서 검색'), settingsPage('docs')], work: [T('작업 관리'), pageWorks] }] };
+  perm: [T('권한 설정'), { make: [T('정책 만들기'), pagePolicy], list: [T('정책 현황'), pagePolicies], docs: [T('문서 권한'), pageDocAccess] }],
+  admin: [T('관리'), { base: [T('기본 설정'), settingsPage('base')], adv: [T('고급 설정'), pageAdvanced] }] };
+const ADVANCED = { impala: ['Impala', settingsPage('impala')], store: [T('스토리지'), settingsPage('store')], docs: [T('문서 검색'), settingsPage('docs')], gov: [T('온톨로지'), settingsPage('gov')], llm: ['LLM', settingsPage('llm')], work: [T('작업'), pageWorks] };
 const PAGES = {};                             // 탭을 오가도 입력이 남도록 화면을 보관한다
 // 화면 설정은 이 브라우저에만 저장한다. [이름, 기본값, 최소, 최대, 단위]
 const VIEW = { sidew: [T('왼쪽 메뉴 너비'), 220, 160, 360, 'px'], pagew: [T('본문 너비'), 1180, 900, 2000, 'px'], gsidew: [T('그래프 상세 창 너비'), 330, 260, 720, 'px'], graphh: [T('그래프 높이'), 62, 35, 85, 'vh'] };
@@ -107,6 +108,7 @@ function frame() {
     h('div', { class: 'who', title: m.user }, h('span', { class: 'av' }, m.user.slice(0, 1).toUpperCase()), h('span', { class: 't' }, m.user)));
 }
 function go(menu, tab, fresh) {
+  if (menu === 'admin' && ADVANCED[tab]) { S.adv = tab; tab = 'adv'; }      // 고급 설정 안의 항목은 이름만으로 바로 연다
   S.menu = menu; const tabs = MENUS[menu][1]; tab = S.tab[menu] = tab || S.tab[menu] || Object.keys(tabs)[0];
   frame();
   put($('#tabs'), Object.entries(tabs).map(([k, [t]]) => h('button', { type: 'button', role: 'tab', 'aria-selected': String(k === tab), onclick: () => go(menu, k) }, t)));
@@ -312,7 +314,7 @@ function pageMap(box, auto) {                // auto: 업무지시서 없이 테
         const r = await runJob(api(`works/${w.id}/apply`, { classifications: p.classifications, tags: p.tags, terms: p.terms, relations: rels, policies: pols, source: auto ? 'auto' : 'plan', propagate: prop.input.checked }), out); await reload(); Object.assign(w, S.work);
         const bad = r.results.filter(x => x.status === '실패').length;
         put(out, card(T('적용 결과'), [msg(bad ? 'bad' : 'ok', bad ? T`${r.results.length}건 중 ${bad}건이 실패했습니다. 실패한 항목을 고친 뒤 다시 적용하면 이미 끝난 항목은 건너뜁니다.` : T`${r.results.length}건을 모두 처리했습니다.`), table([T('상태'), T('종류'), T('대상'), T('내용')], r.results.map(x => [badge(x.status), T(x.kind), h('td', { class: 'code' }, x.target), x.message]))]),
-          h('div', { class: 'next' }, btn(T('그래프로 보기'), () => go('graph', 'view')), btn(T('다음: 권한 설정'), () => go('perm', 'make'), { cls: 'pri', disabled: !S.work.applied.length })));
+          h('div', { class: 'next' }, btn(T('권한 설정으로 이동'), () => go('perm', 'make'), { disabled: !S.work.applied.length }), btn(T('다음: 온톨로지 그래프'), () => go('graph', 'view'), { cls: 'pri' })));
       }, { cls: 'pri', box: out })));
   }
 }
@@ -359,7 +361,7 @@ async function pagePolicy(box) {
       const r = await api('ranger/plan', { rules }), act = { create: T('새 정책'), append: T('기존 정책에 추가'), none: T('변경 없음') };
       put(prev, card(T('2. 적용할 정책'), [r.plans.some(p => p.action === 'append') ? msg('warn', T('이미 있는 정책에 항목을 더합니다. 기존 항목은 그대로 둡니다.')) : null, table([T('처리'), T('정책'), T('태그'), T('종류'), T('적용 후 내용')], r.plans.map(p => [badge(act[p.action]), p.name, h('td', { class: 'code' }, p.tag), p.type, h('td', {}, lines(p))])),
         h('div', { class: 'next' }, btn(T('Ranger 에 적용'), async () => { const q = await api('ranger/apply', { rules, sig: r.sig, work: w.id }); await reload(); const bad = q.results.filter(x => x.status === '실패').length;
-          put(prev, card(T('적용 결과'), [msg(bad ? 'bad' : 'ok', bad ? T`${bad}건이 실패했습니다.` : T('정책을 적용했습니다. 실제 반영까지 1분쯤 걸릴 수 있습니다.')), table([T('상태'), T('정책'), T('태그'), T('내용')], q.results.map(x => [badge(x.status), x.name, h('td', { class: 'code' }, x.tag), x.message || lines(x)])), h('div', { class: 'next' }, btn(T('다음: 온톨로지 그래프'), () => go('graph', 'view'), { cls: 'pri' }))])); }, { cls: 'pri', box: prev, disabled: r.plans.every(p => p.action === 'none') }))]));
+          put(prev, card(T('적용 결과'), [msg(bad ? 'bad' : 'ok', bad ? T`${bad}건이 실패했습니다.` : T('정책을 적용했습니다. 실제 반영까지 1분쯤 걸릴 수 있습니다.')), table([T('상태'), T('정책'), T('태그'), T('내용')], q.results.map(x => [badge(x.status), x.name, h('td', { class: 'code' }, x.tag), x.message || lines(x)])), h('div', { class: 'next' }, btn(T('그래프로 보기'), () => go('graph', 'view')))])); }, { cls: 'pri', box: prev, disabled: r.plans.every(p => p.action === 'none') }))]));
     }, { cls: 'pri', box: prev })), prev);
 }
 async function pagePolicies(box) {
@@ -370,17 +372,45 @@ async function pagePolicies(box) {
 }
 
 // ------------------------------------------------------------ 관리
+async function pageAdvanced(box) {
+  const now = S.adv || 'impala', inner = h('div');
+  put(box, h('div', { class: 'gtabs', role: 'group', 'aria-label': T('고급 설정') }, Object.entries(ADVANCED).map(([k, [t]]) => h('button', { type: 'button', 'aria-pressed': String(k === now), onclick: () => go('admin', k) }, t))), inner);
+  try { await ADVANCED[now][1](inner); } catch (e) { fail(inner, e); }
+}
 async function pageSettings(box, part) {
   const d = await api('settings'), s = d.settings, ro = !d.editable;
   const save = async (p, m) => { await api('settings', p); S.me = await api('me'); if (!S.me.conns.includes(S.conn)) S.conn = S.me.conn; dbCache = null; delete PAGES['load/bulk']; delete PAGES['load/single']; toast(m || T('저장했습니다')); go('admin', part); };
-  const tester = (what, label, extra) => { const o = h('span', { class: 'result' }); return h('div', { class: 'test' }, btn(label || T('연결 테스트'), async () => { put(o, h('span', { class: 'spin' })); try { const r = await api('test', { what, ...extra }); put(o, h('span', { class: 'tag ok' }, T('정상')), r.message); } catch (e) { put(o, h('span', { class: 'tag bad' }, T('실패')), e.message); } }), o); };
-  const form = (sec, defs) => { const err = h('div'), i = Object.fromEntries(defs.map(([k, , o]) => [k, o && o.opts ? sel(o.opts, s[sec][k]) : text(s[sec][k], { placeholder: o && o.ph })])); Object.values(i).forEach(x => x.disabled = ro);
-    return h('div', { class: 'form' }, defs.map(([k, l, o]) => h('label', { class: 'line' }, h('span', {}, l), h('span', {}, i[k], o && o.help ? h('small', {}, o.help) : null))), err, h('div', { class: 'next' }, btn(T('저장'), () => save({ [sec]: Object.fromEntries(Object.entries(i).map(([k, x]) => [k, x.value])) }), { cls: 'pri', box: err, disabled: ro }))); };
+  const probe = async (o, what, extra) => { put(o, h('span', { class: 'spin' })); try { const r = await api('test', { what, ...extra }); put(o, h('span', { class: 'tag ok' }, T('정상')), r.message); } catch (e) { put(o, h('span', { class: 'tag bad' }, T('실패')), e.message); } };
+  const tester = (what, label, extra) => { const o = h('span', { class: 'result' }); return h('div', { class: 'test' }, btn(label || T('연결 테스트'), () => probe(o, what, extra)), o); };
+  const lines = (sec, defs) => {               // 자주 안 쓰는 항목(adv)은 접어 둔다
+    const i = Object.fromEntries(defs.map(([k, , o]) => [k, o && o.opts ? sel(o.opts, s[sec][k]) : text(s[sec][k], { placeholder: o && o.ph })])); Object.values(i).forEach(x => x.disabled = ro);
+    const row = ([k, l, o]) => h('label', { class: 'line' }, h('span', {}, l), h('span', {}, i[k], o && o.help ? h('small', {}, o.help) : null)), rest = defs.filter(x => x[2] && x[2].adv);
+    return { el: [defs.filter(x => !rest.includes(x)).map(row), rest.length ? more(T('세부 옵션'), h('div', { class: 'form', style: 'margin-top:10px' }, rest.map(row))) : null], get: () => ({ [sec]: Object.fromEntries(Object.entries(i).map(([k, x]) => [k, x.value])) }) };
+  };
+  const saver = (...parts) => { const err = h('div'); return [err, h('div', { class: 'next' }, btn(T('저장'), () => save(Object.assign({}, ...parts.map(p => p.get()))), { cls: 'pri', box: err, disabled: ro }))]; };
+  const form = (sec, defs) => { const l = lines(sec, defs); return h('div', { class: 'form' }, l.el, saver(l)); };
   const limit = k => h('p', { class: 'lead' }, T`허용 범위 (환경변수로만 변경): ${d.limits[k].length ? d.limits[k].join(', ') : T('제한 없음')}`);
+  const host = u => (u || '').replace(/^https?:\/\//, '').split('/')[0];
+  function llmKey() {
+    const st = d.llm_status, cdp = s.llm.auth === 'cdp', err = h('div'), secret = (ph) => h('input', { type: 'password', autocomplete: 'off', placeholder: ph, disabled: ro }), line = (l, i, help) => h('label', { class: 'line' }, h('span', {}, l), h('span', {}, i, help ? h('small', {}, help) : null));
+    const has = x => x ? T`지금 값: ${x}. 바꿀 때만 입력하세요.` : T('아직 없습니다.'), id = secret(), key = h('textarea', { rows: 3, autocomplete: 'off', disabled: ro, 'aria-label': 'Private Key' }), tok = h('textarea', { rows: 4, autocomplete: 'off', disabled: ro, 'aria-label': T('토큰') });
+    const keep = async pairs => { const v = pairs.filter(([, i]) => i.value.trim()); if (!v.length) throw new Error(T('값을 입력하세요.')); for (const [k, i] of v) await api('secret', { key: k, value: i.value }); toast(T('입력한 값을 적용했습니다')); go('admin', part); };
+    const left = st.exp ? T` 만료: ${new Date(st.exp * 1000).toLocaleString(LOCALE)}` : '';
+    return cdp ? card('LLM CDP Access Key', h('div', { class: 'form' }, line('Access Key ID', id, has(st.cdp_id)), line('Private Key', key, has(st.cdp_key)), err, h('div', { class: 'next' }, btn(T('적용'), () => keep([['llm:cdp_id', id], ['llm:cdp_key', key]]), { cls: 'pri', box: err, disabled: ro })), h('p', { class: 'lead' }, T('여기 입력한 키는 앱 메모리에만 있어 재시작하면 지워집니다. 계속 쓰려면 앱의 환경변수 CDP_ACCESS_KEY_ID, CDP_PRIVATE_KEY 로 넣으세요.'))))
+        : card(T('LLM 토큰 (JWT / Knox)'), h('div', { class: 'form' }, line(T('토큰'), tok, has(st.token) + left), err, h('div', { class: 'next' }, btn(T('적용'), () => keep([['llm:token', tok]]), { cls: 'pri', box: err, disabled: ro })), h('p', { class: 'lead' }, T('토큰은 앱 메모리에만 있어 재시작하면 지워집니다.'))));
+  }
   const views = {
+    base() {
+      const list = [['Impala', s.default_impala, 'impala', 'impala'], ['HDFS', s.hdfs.default_dir, 'hdfs', 'store'], ['Ozone', s.ozone.service && 'ofs://' + s.ozone.service + s.ozone.default_dir, 'ozone', 'store'], ['Atlas', host(s.gov.atlas_url), 'atlas', 'gov'], ['Ranger', host(s.gov.ranger_url), 'ranger', 'gov'], ['LLM', s.llm.model, 'llm', 'llm'], [T('문서 검색'), host(s.docs.url), 'docs', 'docs']]
+        .map(r => ({ r, o: h('span', { class: 'result' }, h('span', { class: 'tag' + (r[1] ? '' : ' warn') }, r[1] ? T('확인 전') : T('설정 안 됨'))) }));
+      const db = text(s.default_db, { disabled: ro }), conn = sel(Object.fromEntries((s.impala.length ? s.impala.map(p => p.name) : ['']).map(n => [n, n || T('(없음)')])), s.default_impala), err = h('div'); conn.disabled = ro;
+      return [card(T('연결 상태'), table([T('서비스'), T('지금 설정'), T('상태'), ''], list.map(({ r, o }) => [h('b', {}, r[0]), h('td', { class: 'code' }, r[1] || ''), o, h('td', { style: 'text-align:right' }, btn(T('설정'), () => go('admin', r[3]), { cls: 'sm' }))])), btn(T('모두 확인'), () => Promise.all(list.filter(x => x.r[1]).map(x => probe(x.o, x.r[2]))), { cls: 'sm' })),
+        card(T('기본값'), h('div', { class: 'form' }, h('label', { class: 'line' }, h('span', {}, T('기본 Impala 연결')), h('span', {}, conn)), h('label', { class: 'line' }, h('span', {}, T('기본 DB')), h('span', {}, db)), err, h('div', { class: 'next' }, btn(T('저장'), () => save({ default_impala: conn.value, default_db: db.value.trim().toLowerCase() || 'default' }), { cls: 'pri', box: err, disabled: ro })))),
+        s.llm.base_url ? llmKey() : null];
+    },
     docs: () => docsSettings(d, ro, form, tester),
     impala() {
-      const addBox = h('div'), have = s.impala.map(p => p.name), db = text(s.default_db, { disabled: ro }), sdb = text(s.staging_db, { placeholder: T('비우면 대상 DB'), disabled: ro });
+      const addBox = h('div'), have = s.impala.map(p => p.name), sdb = text(s.staging_db, { placeholder: T('비우면 대상 DB'), disabled: ro });
       const conns = s.impala.length ? s.impala.map(p => { const pw = h('input', { type: 'password', autocomplete: 'off', placeholder: T('비밀번호') }), base = p.name === s.default_impala;
         return h('div', { class: 'conn' + (base ? ' base' : '') }, h('div', { class: 'who' }, h('b', {}, p.name), base ? h('span', { class: 'tag ok' }, T('기본')) : null, h('small', {}, p.kind === 'cml' ? 'CAI Data Connection' : `${p.host}:${p.port} (${p.auth})`)),
           p.kind === 'direct' && ['LDAP', 'PLAIN'].includes(p.auth) ? h('div', { class: 'test' }, pw, btn(T('비밀번호 사용'), async () => { await api('secret', { key: 'impala:' + p.name, value: pw.value }); pw.value = ''; toast(T('앱이 켜져 있는 동안만 기억합니다')); }, { cls: 'sm', disabled: ro })) : null,
@@ -389,22 +419,21 @@ async function pageSettings(box, part) {
         const push = p => { if (!p.name || (p.kind === 'direct' && !p.host)) throw new Error(T('이름과 호스트를 입력하세요.')); if (have.includes(p.name)) throw new Error(T('같은 이름의 연결이 있습니다.')); return save({ impala: [...s.impala, p], default_impala: s.default_impala || p.name }); };
         put(addBox, h('div', { class: 'row', style: 'margin-top:12px' }, field(T('프로젝트의 Data Connection'), n1), field(T('이름'), n2), btn(T('추가'), () => push({ kind: 'cml', name: n1.value || n2.value.trim() }), { cls: 'pri', box: err })), more(T('직접 접속 추가'), h('div', { class: 'row' }, field(T('이름'), i.name), field(T('호스트'), i.host, true), field(T('포트'), i.port), field(T('인증'), i.auth), field(T('사용자'), i.user), field(T('Kerberos 서비스'), i.krb_service), field(T('CA 인증서 경로'), i.ca_cert), ssl, http, btn(T('추가'), () => push({ kind: 'direct', http_path: 'cliservice', ssl: ssl.input.checked, http: http.input.checked, ...Object.fromEntries(Object.entries(i).map(([k, x]) => [k, x.value.trim()])) }), { cls: 'pri', box: err }))), err); };
       return [card(T('Impala 연결'), [conns, addBox], btn(T('연결 추가'), addConn, { cls: 'sm', disabled: ro })),
-        card(T('데이터베이스'), h('div', { class: 'form' }, h('label', { class: 'line' }, h('span', {}, T('기본 DB')), h('span', {}, db)), h('label', { class: 'line' }, h('span', {}, T('스테이징 DB')), h('span', {}, sdb)), h('div', { class: 'next' }, btn(T('저장'), () => save({ default_db: db.value.trim().toLowerCase() || 'default', staging_db: sdb.value.trim().toLowerCase() }), { cls: 'pri', disabled: ro })))), limit('DB')];
+        card(T('데이터베이스'), h('div', { class: 'form' }, h('label', { class: 'line' }, h('span', {}, T('스테이징 DB')), h('span', {}, sdb)), h('div', { class: 'next' }, btn(T('저장'), () => save({ staging_db: sdb.value.trim().toLowerCase() }), { cls: 'pri', disabled: ro })))), limit('DB')];
     },
-    hdfs: () => [card(T('HDFS 연결'), form('hdfs', [['backend', T('접속 방식'), { opts: { auto: T('자동'), cli: 'hdfs CLI', webhdfs: 'WebHDFS / Knox' } }], ['webhdfs_url', T('WebHDFS 주소'), { ph: 'https://host:14000', help: T('hdfs CLI 를 쓰면 비워 둡니다.') }], ['webhdfs_auth', T('WebHDFS 인증'), { opts: { simple: 'simple', basic: 'basic', kerberos: 'kerberos' } }], ['default_dir', T('기본 업로드 폴더')], ['staging_dir', T('스테이징 폴더'), { help: T('impala 사용자가 읽을 수 있어야 합니다.') }]])), card(T('연결 확인'), tester('hdfs')), limit('HDFS')],
-    ozone: () => [card(T('Ozone 연결'), form('ozone', [['service', T('서비스 ID'), { help: T('ofs://서비스ID/볼륨/버킷 의 서비스ID 입니다.') }], ['default_dir', T('기본 업로드 폴더'), { ph: T('/볼륨/버킷/폴더') }], ['staging_dir', T('스테이징 폴더'), { ph: T('비우면 같은 버킷의 iceberg_loader_staging') }]])), card(T('연결 확인'), tester('ozone')), limit('Ozone')],
+    store() {
+      const a = lines('hdfs', [['default_dir', T('기본 업로드 폴더')], ['staging_dir', T('스테이징 폴더'), { help: T('impala 사용자가 읽을 수 있어야 합니다.') }], ['backend', T('접속 방식'), { adv: true, opts: { auto: T('자동'), cli: 'hdfs CLI', webhdfs: 'WebHDFS / Knox' } }], ['webhdfs_url', T('WebHDFS 주소'), { adv: true, ph: 'https://host:14000', help: T('hdfs CLI 를 쓰면 비워 둡니다.') }], ['webhdfs_auth', T('WebHDFS 인증'), { adv: true, opts: { simple: 'simple', basic: 'basic', kerberos: 'kerberos' } }]]);
+      const b = lines('ozone', [['service', T('서비스 ID'), { help: T('ofs://서비스ID/볼륨/버킷 의 서비스ID 입니다.') }], ['default_dir', T('기본 업로드 폴더'), { ph: T('/볼륨/버킷/폴더') }], ['staging_dir', T('스테이징 폴더'), { ph: T('비우면 같은 버킷의 iceberg_loader_staging') }]]);
+      return [card('HDFS', h('div', { class: 'form' }, a.el, tester('hdfs'), limit('HDFS'))), card('Ozone', h('div', { class: 'form' }, b.el, tester('ozone'), limit('Ozone'))), h('p', { class: 'lead' }, T('저장하면 HDFS 와 Ozone 설정이 함께 저장됩니다. 연결 테스트는 저장된 값으로 합니다.')), saver(a, b)];
+    },
     gov: () => [S.me.login ? null : msg('warn', S.me.auth === 'kerberos' ? T('Kerberos 방식은 앱의 ADMIN_USERS 환경변수에 적힌 사용자만 쓸 수 있습니다.') : T('저장한 뒤 오른쪽 위에서 로그인해야 연결을 확인할 수 있습니다.')),
-      card(T('Atlas · Ranger 연결'), form('gov', [['auth', T('인증 방식'), { opts: d.auths, help: T('Knox 를 거치지 않는 주소면 Kerberos 나 아이디·비밀번호를 고르세요.') }], ['atlas_url', T('Atlas 주소'), { ph: T('https://호스트:31443'), help: T('브라우저 주소를 그대로 붙여 넣어도 됩니다.') }], ['ranger_url', T('Ranger 주소'), { ph: T('https://호스트:6182') }], ['tag_service', T('Ranger 태그 서비스')], ['hive_service', T('Ranger Hive 서비스'), { help: T('Impala 와 Hive 테이블 권한이 들어 있는 서비스입니다.') }], ['glossary', T('Atlas 용어집 이름')], ['relation_tag', T('관계 태그 이름'), { help: T('테이블 사이의 키 관계를 저장할 Atlas 분류입니다. 없으면 만듭니다.') }], ['ca_bundle', T('CA 인증서 경로'), { ph: T('필요할 때만 입력') }]])),
+      card(T('Atlas · Ranger 연결'), form('gov', [['auth', T('인증 방식'), { opts: d.auths, help: T('Knox 를 거치지 않는 주소면 Kerberos 나 아이디·비밀번호를 고르세요.') }], ['atlas_url', T('Atlas 주소'), { ph: T('https://호스트:31443'), help: T('브라우저 주소를 그대로 붙여 넣어도 됩니다.') }], ['ranger_url', T('Ranger 주소'), { ph: T('https://호스트:6182') }], ['tag_service', T('Ranger 태그 서비스'), { adv: true }], ['hive_service', T('Ranger Hive 서비스'), { adv: true, help: T('Impala 와 Hive 테이블 권한이 들어 있는 서비스입니다.') }], ['glossary', T('Atlas 용어집 이름')], ['relation_tag', T('관계 태그 이름'), { adv: true, help: T('테이블 사이의 키 관계를 저장할 Atlas 분류입니다. 없으면 만듭니다.') }], ['ca_bundle', T('CA 인증서 경로'), { adv: true, ph: T('필요할 때만 입력') }]])),
       s.gov.auth === 'knox' ? card('Knox', form('gov', [['knox_url', T('Knox Gateway 주소'), { ph: 'https://knox:8443/gateway' }], ['sso_path', T('SSO 경로')], ['token_path', T('토큰 경로')]])) : null,
       card(T('연결 확인'), [tester('atlas', T('Atlas 테스트')), tester('ranger', T('Ranger 테스트'))])],
     llm() {
-      const st = d.llm_status, cdp = s.llm.auth === 'cdp', err = h('div'), secret = (ph) => h('input', { type: 'password', autocomplete: 'off', placeholder: ph, disabled: ro }), line = (l, i, help) => h('label', { class: 'line' }, h('span', {}, l), h('span', {}, i, help ? h('small', {}, help) : null));
-      const has = x => x ? T`지금 값: ${x}. 바꿀 때만 입력하세요.` : T('아직 없습니다.'), id = secret(), key = h('textarea', { rows: 3, autocomplete: 'off', disabled: ro, 'aria-label': 'Private Key' }), tok = h('textarea', { rows: 4, autocomplete: 'off', disabled: ro, 'aria-label': T('토큰') });
-      const keep = async pairs => { const v = pairs.filter(([, i]) => i.value.trim()); if (!v.length) throw new Error(T('값을 입력하세요.')); for (const [k, i] of v) await api('secret', { key: k, value: i.value }); toast(T('입력한 값을 적용했습니다')); go('admin', 'llm'); };
-      const left = st.exp ? T` 만료: ${new Date(st.exp * 1000).toLocaleString(LOCALE)}` : '';
+      const cdp = s.llm.auth === 'cdp';
       return [card(T('LLM 연결 (업무지시서 매핑)'), form('llm', [['base_url', T('엔드포인트 주소'), { ph: 'https://.../v1' }], ['model', T('모델 ID'), { help: T('비워 두면 LLM 없이 단순 규칙으로 매핑합니다.') }], ['auth', T('인증 방식'), { opts: d.llm_auths, help: T('계속 쓰는 앱에는 CDP Access Key 를 권합니다. 토큰은 만료되면 다시 넣어야 합니다. 바꾼 뒤 저장하면 아래 입력란이 바뀝니다.') }], ...(cdp ? [['cdp_url', T('CDP 콘솔 주소'), { ph: T('https://console-cdp.apps.<도메인>') }]] : [])])),
-        cdp ? card('CDP Access Key', h('div', { class: 'form' }, line('Access Key ID', id, has(st.cdp_id)), line('Private Key', key, has(st.cdp_key)), err, h('div', { class: 'next' }, btn(T('적용'), () => keep([['llm:cdp_id', id], ['llm:cdp_key', key]]), { cls: 'pri', box: err, disabled: ro })), h('p', { class: 'lead' }, T('여기 입력한 키는 앱 메모리에만 있어 재시작하면 지워집니다. 계속 쓰려면 앱의 환경변수 CDP_ACCESS_KEY_ID, CDP_PRIVATE_KEY 로 넣으세요.'))))
-          : card(T('JWT / Knox 토큰'), h('div', { class: 'form' }, line(T('토큰'), tok, has(st.token) + left), err, h('div', { class: 'next' }, btn(T('적용'), () => keep([['llm:token', tok]]), { cls: 'pri', box: err, disabled: ro })), h('p', { class: 'lead' }, T('토큰은 앱 메모리에만 있어 재시작하면 지워집니다.')))),
+        llmKey(),
         card(T('연결 확인'), tester('llm'))];
     } };
   put(box, h('p', { class: 'lead' }, ro ? T('설정은 앱 관리자만 바꿀 수 있습니다.') : T('여기서 바꾼 설정은 이 앱을 쓰는 모두에게 적용됩니다. 비밀번호와 토큰은 저장하지 않습니다.')), views[part]());
