@@ -236,6 +236,23 @@ class Atlas(Rest):
                 break
         return sorted(out - {""})
 
+    def find_processes(self, prefix: str) -> list:
+        """기본 Process 타입만 찾는다 (Hive, Impala 가 남기는 작업은 하위 타입이라 빠진다) → [(이름, guid)]"""
+        out, off = [], 0
+        while off < 2000:
+            d = self.call("POST", "/v2/search/basic", body={
+                "typeName": "Process", "includeSubTypes": False, "excludeDeletedEntities": True, "limit": 200, "offset": off, "attributes": ["qualifiedName"],
+                "entityFilters": {"condition": "AND", "criterion": [{"attributeName": "qualifiedName", "operator": "startsWith", "attributeValue": prefix}]}}) or {}
+            got = d.get("entities") or []
+            out += [(str((x.get("attributes") or {}).get("qualifiedName", "")).split("@")[0], x["guid"]) for x in got if x.get("typeName", "Process") == "Process"]
+            off += 200
+            if len(got) < 200:
+                break
+        return out
+
+    def save_entities(self, ents: list) -> None:
+        self.call("POST", "/v2/entity/bulk", body={"entities": ents})
+
     def entities(self, guids: list) -> dict:
         return self.call("GET", "/v2/entity/bulk", params={"guid": guids}) or {}
 

@@ -24,6 +24,7 @@ import graph
 import autogen
 import ontology
 import settings_store as store
+import origins
 from bulk import Entry, Options
 from config import Settings
 from ddl import Column, TableSpec, _partition, build_ddl, check_ident, normalize_names, parse_ddl
@@ -208,6 +209,32 @@ def update_work(wid: str, u: str, fn) -> dict:
 
 def add_tables(wid: str, u: str, names: list) -> None:
     update_work(wid, u, lambda w: w.update(tables=list(dict.fromkeys([*w["tables"], *names]))))
+
+
+def record_sources(wid: str, u: str, loaded: dict, step=lambda m: None, wait: int = 0) -> str:
+    """{테이블: [원본 경로]} 를 작업에 적어 두고 Atlas 에 리니지로 남긴다. 못 남긴 것은 그래프를 열 때 다시 시도한다 → 안내 문구"""
+    if loaded:
+        update_work(wid, u, lambda w: w.update(sources={**(w.get("sources") or {}), **{t: sorted({*(w.get("sources") or {}).get(t, []), *p}) for t, p in loaded.items()}}))
+    left, end, why = dict(get_work(wid, u).get("sources") or {}), time.time() + wait, ""
+    while left:
+        try:
+            a = atlas(u)
+            for t in list(left):
+                step(tr("{0} 원본 리니지 등록 중", t))
+                if origins.register(a, t, left[t]):
+                    done = left.pop(t)
+                    # 그 사이 더해진 원본은 남겨 둔다
+                    update_work(wid, u, lambda w, t=t, done=done: w.update(sources={k: x for k, v in (w.get("sources") or {}).items()
+                                                                                   if (x := [p for p in v if k != t or p not in done])}))
+        except GovError as e:
+            why = str(e)
+            break
+        if not left or time.time() >= end:
+            break
+        time.sleep(3)                       # 새 테이블이 Atlas 에 나타나기까지 몇 초 걸린다
+    if not left:
+        return ""
+    return tr("원본 파일 리니지를 아직 Atlas 에 남기지 못했습니다. 온톨로지 그래프를 열 때 다시 시도합니다.") + (f" ({why})" if why else "")
 
 
 @app.get("/api/works")
@@ -418,6 +445,11 @@ def bulk_run():
         res = bulk.run(p["cfg"], p["entries"], p["plans"], p["opt"], step, lambda i, r: step(f"{r.table}: {r.status}"))
         # 건너뛴 테이블도 이미 있는 테이블이므로 다음 단계의 대상이 된다
         add_tables(d["work"], u, [f"{p['opt'].db}.{r.table}" for r in res if r.status in ("완료", "건너뜀")])
+        got = {f"{p['opt'].db}.{r.table}": r.report.hdfs_path.split(", ") for r in res if r.status == "완료" and r.report and r.report.hdfs_path}
+        note = record_sources(d["work"], u, got, step, 30) if got else ""
+        for r in res:
+            if note and f"{p['opt'].db}.{r.table}" in got:
+                r.report.warnings.append(note)
         return {"results": [{"table": r.table, "status": r.status, "message": r.message, "report": report(r.report),
                              "samples": getattr(r.error, "samples", []), "warnings": getattr(r.error, "warnings", [])}
                             for r in res]}
@@ -487,6 +519,9 @@ def single_run():
         r = load(c, LoadRequest(src, e.name, opt.folder, spec, mapping, mode, opt.on_conflict, opt.bad_values,
                                 opt.null_tokens, opt.timezone, opt.storage, stored=[e.remote] if e.remote else []), step)
         add_tables(d["work"], u, [r.table])
+        note = record_sources(d["work"], u, {r.table: r.hdfs_path.split(", ")}, step, 30) if r.hdfs_path else ""
+        if note:
+            r.warnings.append(note)
         return {"results": [{"table": spec.table, "status": "완료", "message": " / ".join(notes), "report": report(r),
                              "samples": [], "warnings": []}]}
     return start(u, go)
@@ -711,8 +746,31 @@ def graph_build():
     d, u = body(), user()
     a, names, db = atlas(u), None, str(d.get("db") or "").strip().lower()
     if not db:
-        names = get_work(d.get("work"), u)["tables"]
-    return start(u, lambda step: graph.build(a, names, db, step))
+        w = get_work(d.get("work"), u)
+        names = w["tables"]
+
+    def go(step):
+        if not db and w.get("sources"):
+            record_sources(w["id"], u, {}, step)
+        return graph.build(a, names, db, step)
+    return start(u, go)
+
+
+@app.post("/api/graph/source")
+def source_add():
+    """이미 적재한 테이블에 원본 파일을 연결한다. 실제로 있는 경로만 받는다."""
+    need_admin()
+    d, u, c = body(), user(), cfg()
+    table, uri = str(d.get("table") or "").strip().lower(), origins.clean(d.get("path"))
+    ozone = uri.startswith("ofs://")
+    s = get_store(c, "ozone" if ozone else "hdfs")
+    path = re.sub(r"^\w+://[^/]+", "", uri)
+    folder = check_folder(c, "ozone" if ozone else "hdfs", os.path.dirname(path))
+    if not s.exists(f"{folder}/{os.path.basename(path)}"):
+        raise GovError(tr("그 경로에 파일이 없습니다: {0}", uri))
+    if not origins.register(atlas(u), table, [uri]):
+        raise GovError(tr("Atlas 에 아직 없는 테이블입니다: {0}", table))
+    return jsonify(ok=True)
 
 
 @app.get("/api/graph/terms")

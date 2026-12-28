@@ -2,16 +2,16 @@
 
 [한국어](README.md) | **English**
 
-A CAI Application that takes you from loading data to ontology setup, access control and the ontology graph on one screen (Flask + HTML/CSS/JS).
+A CAI Application that takes you from loading data to automatic or document-based ontology setup, the ontology graph and access control on one screen (Flask + HTML/CSS/JS).
 
 | Menu | What it does |
 |---|---|
 | Data load | Uploads data and DDL to an HDFS/Ozone folder and creates Impala Iceberg v2 tables (bulk / single) |
 | Auto ontology | Suggests classifications, tags, terms, relationships and permissions from the table structure alone (and a few rows of data if you choose), with no documents. You review and apply them the same way as in Ontology setup |
 | Ontology setup | Maps requirements and definition documents (docx, xlsx, md, txt) to tables and columns, suggests Atlas classifications (tags), terms and table relationships, and applies only what you confirm |
-| Access control | Creates Ranger tag policies (allow reading / deny / mask) from the applied tags |
 | Ontology graph | Shows tables read from Atlas, connected by relationships and lineage. Click a table to see its columns, tags, terms, Ranger policies and lineage. You can register and remove relationships |
-| Admin | Impala, HDFS, Ozone, Atlas·Ranger and LLM connections, and task records |
+| Access control | Creates Ranger tag policies (allow reading / deny / mask) from the applied tags |
+| Admin | Basic settings: connection status, default connection and DB, LLM token. Advanced settings: Impala, storage (HDFS and Ozone), document search, ontology (Atlas and Ranger), LLM, tasks |
 
 ## Display language
 
@@ -20,7 +20,7 @@ The app is shown in Korean when Chrome is set to Korean, and in English otherwis
 - English text is keyed by the Korean sentence: `static/en.js` for the screens and `messages_en.json` for server messages. Write new text as `T('sentence')` (screens) or `tr("sentence")` (server) and add the English to these files. `tests/test_i18n.py` finds missing sentences.
 - Tag descriptions and image descriptions written by the LLM also follow the display language. Saved data such as existing tasks, terms and document level names is not translated.
 
-## Atlas·Ranger authentication (Admin > Ontology connection)
+## Atlas·Ranger authentication (Admin > Advanced settings > Ontology)
 
 - **Kerberos** (default): connects directly with the ticket of the person who deployed the app. Knox is not needed. Only people listed in `ADMIN_USERS` can use it, and the audit log records the deployer.
 - **User name and password**: each person connects directly with their own account. The password is kept only in memory, for up to 8 hours.
@@ -34,6 +34,8 @@ Glossary (`Term`, `Definition`) / Tag mapping (`Table`, `Column`, `Tag`) / Permi
 ## Table relationships
 
 Relationships are stored on Atlas columns as the `JOIN_KEY` classification (attributes `refTable`, `refColumn`, `relationName`). You can change the name in Admin, and other classifications also appear in the graph if they have `refTable` and `refColumn` attributes. Up to 150 tables are drawn at a time.
+
+Loaded source files (HDFS and Ozone) are recorded in Atlas as a `Process` (with `.om_load.` in its name) and shown as dashed boxes in the graph. For tables loaded earlier, connect them in Ontology graph > Relationships > Source file.
 
 ## Deployment
 
@@ -64,7 +66,7 @@ Settings and task records are saved in `~/.ontology_manager/`.
 
 Extracts text and images from PDF, Word, PowerPoint, Hangul (HWPX), TXT and MD files, saves them with embeddings in OpenSearch (Cloudera Semantic Search), and sets the Ranger roles that can view each document. Only app administrators (`ADMIN_USERS` and the project owner) can use this.
 
-- Preparation: connect OpenSearch and the embedding endpoint in Admin > Document search, then set the roles for each level in Access control > Document access.
+- Preparation: connect OpenSearch and the embedding endpoint in Admin > Advanced settings > Document search, then set the roles for each level in Access control > Document access.
 - Access: roles are saved in the `ranger_role` field used by document-level access control in 7.3.2 (Technical Preview). A document with no role is visible to everyone, so it is not saved. The Ranger plugin in OpenSearch does the actual blocking; use 'Check access control' to see whether it is on.
 - Indexes: `docs_name` holds the text chunks and `docs_name_images` holds the images. The same roles are saved in both.
 - Image links: the `text` of a chunk ends with `![document](/doc-image/index/imageID)`, and the `images` field contains `{id, url, page, caption}`. These are relative addresses, so a chatbot should provide the same path and return the image by calling `_search` (ids) with the permissions of the person asking. Do not use `GET /index/_doc/ID`, because document-level access control does not apply to it.

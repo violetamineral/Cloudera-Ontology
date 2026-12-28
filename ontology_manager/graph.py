@@ -4,6 +4,7 @@ from __future__ import annotations
 import re
 from fnmatch import fnmatchcase
 
+import origins
 from governance import GovError
 from i18n import tr
 
@@ -124,9 +125,12 @@ def guess(tables: list) -> list:
 def build(atlas, names, db, step) -> dict:
     nodes, cut, missing = read_nodes(atlas, names, db, step)
     es, outside = edges(nodes)
+    step(tr("원본 파일 리니지 읽는 중"))
+    src = origins.sources(atlas, [n["id"] for n in nodes])
+    es += [{"kind": "lineage", "from": s["id"], "to": s["table"], "label": ""} for s in src]
     for n in nodes:
         del n["reads"], n["writes"]
-    return {"nodes": nodes, "edges": es, "cut": cut, "limit": MAX_TABLES, "missing": missing, "outside": outside}
+    return {"nodes": nodes, "edges": es, "sources": [{"id": i, "uri": i[4:]} for i in sorted({s["id"] for s in src})], "cut": cut, "limit": MAX_TABLES, "missing": missing, "outside": outside}
 
 
 # ---------------------------------------------------------------- 관계 등록/해제

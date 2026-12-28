@@ -1,4 +1,10 @@
 {
+ "원본 경로는 /폴더/파일 또는 ofs://서비스ID/볼륨/버킷/파일 형식으로 적으세요.": "Enter the source path as /folder/file or ofs://serviceID/volume/bucket/file.",
+ "{0} 원본 리니지 등록 중": "Recording the source lineage of {0}",
+ "원본 파일 리니지를 아직 Atlas 에 남기지 못했습니다. 온톨로지 그래프를 열 때 다시 시도합니다.": "The source file lineage is not recorded in Atlas yet. It will be tried again when you open the ontology graph.",
+ "그 경로에 파일이 없습니다: {0}": "There is no file at this path: {0}",
+ "Atlas 에 아직 없는 테이블입니다: {0}": "This table is not in Atlas yet: {0}",
+ "원본 파일 리니지 읽는 중": "Reading source file lineage",
  "{0} 데이터 읽는 중": "Reading data from {0}",
  "Ranger 에서 역할과 그룹을 읽지 못해 권한의 대상은 비워 두었습니다.": "Roles and groups could not be read from Ranger, so the permissions have no principals yet.",
  "데이터를 읽지 못해 구조만 본 테이블: {0}": "Tables whose data could not be read, so only their structure was used: {0}",
