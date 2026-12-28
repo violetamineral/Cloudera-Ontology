@@ -17,6 +17,8 @@ import pyarrow.compute as pc
 import pyarrow.csv as pacsv
 import pyarrow.parquet as pq
 
+from i18n import tr
+
 JSON_EXTENSIONS = ["json", "jsonl", "ndjson"]
 EXTENSIONS = ["csv", "tsv", "txt", *JSON_EXTENSIONS, "parquet", "xlsx"]
 XLSX_BATCH = 20_000
@@ -74,7 +76,7 @@ def detect_encoding(path: str) -> str:
                         return enc
         except UnicodeDecodeError:
             continue
-    raise FileError("인코딩을 알 수 없습니다. UTF-8, UTF-16 또는 CP949(EUC-KR) 로 저장해 주세요.")
+    raise FileError(tr("인코딩을 알 수 없습니다. UTF-8, UTF-16 또는 CP949(EUC-KR) 로 저장해 주세요."))
 
 
 def _text_enc(enc: str) -> str:
@@ -96,7 +98,7 @@ def workbook(path: str, **kw):
         try:
             wb = openpyxl.load_workbook(f, read_only=True, **kw)
         except Exception as e:              # openpyxl 은 깨진 파일에 여러 종류의 예외를 낸다
-            raise FileError("Excel 파일을 읽을 수 없습니다. .xlsx 형식인지 확인하세요.") from e
+            raise FileError(tr("Excel 파일을 읽을 수 없습니다. .xlsx 형식인지 확인하세요.")) from e
         try:
             yield wb
         finally:
@@ -111,13 +113,13 @@ def sheets(path: str) -> list:
 def open_source(path: str, name: str, delimiter: str = "", encoding: str = "",
                 has_header: bool = True, sheet: str = "") -> Source:
     if os.path.getsize(path) == 0:
-        raise FileError("빈 파일입니다.")
+        raise FileError(tr("빈 파일입니다."))
     ext = name.rsplit(".", 1)[-1].lower()
     if ext == "parquet":
         try:
             headers = pq.read_schema(path).names
         except pa.ArrowInvalid as e:
-            raise FileError(f"Parquet 파일이 아닙니다: {e}") from e
+            raise FileError(tr("Parquet 파일이 아닙니다: {0}", e)) from e
         return Source(path, "parquet", headers=headers)
     if ext in JSON_EXTENSIONS:
         enc = encoding or detect_encoding(path)
@@ -133,12 +135,12 @@ def open_source(path: str, name: str, delimiter: str = "", encoding: str = "",
             with open(path, encoding=_text_enc(enc), newline="") as f:
                 first = next(csv.reader(f, delimiter=src.delimiter), None)
         except UnicodeError as e:
-            raise FileError(f"{enc} 인코딩으로 읽을 수 없습니다.") from e
+            raise FileError(tr("{0} 인코딩으로 읽을 수 없습니다.", enc)) from e
     else:
-        raise FileError(f"지원하지 않는 확장자입니다: .{ext}")
+        raise FileError(tr("지원하지 않는 확장자입니다: .{0}", ext))
     if not first:
-        raise FileError("첫 행이 비어 있습니다.")
-    src.headers = [h if h else f"(컬럼 {i})" for i, h in enumerate(first, 1)] if has_header \
+        raise FileError(tr("첫 행이 비어 있습니다."))
+    src.headers = [h if h else tr("(컬럼 {0})", i) for i, h in enumerate(first, 1)] if has_header \
         else [f"col_{i}" for i in range(1, len(first) + 1)]
     return src
 
@@ -175,7 +177,7 @@ def _xlsx_rows(src: Source, raw: bool = False):
             if all(v is None for v in r):
                 continue
             if any(v is not None for v in r[n:]):
-                raise FileError(f"{i}번째 데이터 행에 헤더({n}개)보다 많은 값이 있습니다.")
+                raise FileError(tr("{0}번째 데이터 행에 헤더({1}개)보다 많은 값이 있습니다.", i, n))
             yield (r + [None] * n)[:n]
 
 
@@ -197,13 +199,13 @@ def _json_values(path: str, enc: str):
                         pos, state = pos + array, "first" if array else "value"
                         continue
                     if state == "end":
-                        raise FileError("JSON 배열이 끝난 뒤에 다른 내용이 있습니다.")
+                        raise FileError(tr("JSON 배열이 끝난 뒤에 다른 내용이 있습니다."))
                     if c == "]" and state in ("first", "next"):
                         pos, state = pos + 1, "end"
                         continue
                     if state == "next":
                         if c != ",":
-                            raise FileError(f"JSON 형식 오류: {n}번째 항목 뒤에 쉼표가 없습니다.")
+                            raise FileError(tr("JSON 형식 오류: {0}번째 항목 뒤에 쉼표가 없습니다.", n))
                         pos, state = pos + 1, "value"
                         continue
                     try:
@@ -221,15 +223,15 @@ def _json_values(path: str, enc: str):
                     if eof:
                         break
                     if len(buf) - pos > JSON_MAX_ITEM:
-                        raise FileError("항목 하나가 너무 큽니다. 최상위를 배열로 두거나 한 줄에 한 건씩(JSON Lines) 저장해 주세요.")
+                        raise FileError(tr("항목 하나가 너무 큽니다. 최상위를 배열로 두거나 한 줄에 한 건씩(JSON Lines) 저장해 주세요."))
                     chunk = f.read(max(1 << 20, len(buf) - pos))
                     buf, pos, eof = buf[pos:] + chunk, 0, not chunk
         if array and state != "end":
-            raise FileError("JSON 배열이 닫히지 않았습니다. 파일이 끝까지 저장됐는지 확인하세요.")
+            raise FileError(tr("JSON 배열이 닫히지 않았습니다. 파일이 끝까지 저장됐는지 확인하세요."))
     except FileError:
         raise
     except (ValueError, ArithmeticError, RecursionError) as e:
-        raise FileError(f"JSON 형식 오류: {n + 1}번째 항목을 확인하세요. ({getattr(e, 'msg', None) or type(e).__name__})") from e
+        raise FileError(tr("JSON 형식 오류: {0}번째 항목을 확인하세요. ({1})", n + 1, getattr(e, 'msg', None) or type(e).__name__)) from e
 
 
 def _json_lists(v: dict, at: tuple = ()):
@@ -249,7 +251,7 @@ def _json_rows(path: str, enc: str, records: tuple):
         for r in v if records else (v,):
             n += 1
             if not isinstance(r, dict):
-                raise FileError(f"{n}번째 항목이 객체({{...}})가 아닙니다. 행마다 {{\"컬럼\": 값}} 형태여야 합니다.")
+                raise FileError(tr("{0}번째 항목이 객체({{...}})가 아닙니다. 행마다 {{\"컬럼\": 값}} 형태여야 합니다.", n))
             yield r
 
 
@@ -260,14 +262,14 @@ def _json_scan(path: str, enc: str, lines: bool, stamp: int) -> tuple:
     if not lines and len(head) == 1 and not head[0][0] and isinstance(head[0][1], dict):
         found = list(_json_lists(head[0][1]))
         if len(found) > 1:
-            raise FileError(f"행으로 읽을 목록이 여러 개입니다 ({', '.join('.'.join(p) for p in found[:5])}). 목록 하나만 배열로 저장해 주세요.")
+            raise FileError(tr("행으로 읽을 목록이 여러 개입니다 ({0}). 목록 하나만 배열로 저장해 주세요.", ', '.join('.'.join(p) for p in found[:5])))
         records = found[0] if found else ()
     keys: dict = {}
     for r in _json_rows(path, enc, records):
         for k, v in r.items():
             keys[k] = keys.get(k, False) or (isinstance(v, str) and bool(v.strip()))
     if not keys:
-        raise FileError("JSON 에 읽을 행이 없습니다.")
+        raise FileError(tr("JSON 에 읽을 행이 없습니다."))
     return records, tuple(keys), frozenset(i for i, t in enumerate(keys.values()) if t)
 
 
@@ -318,7 +320,7 @@ def iter_batches(src: Source):
                 if b.num_rows:
                     yield b.columns
         except pa.ArrowInvalid as e:
-            raise FileError(f"CSV 구조 오류 — 행마다 컬럼 수와 구분자가 같은지 확인하세요. ({e})") from e
+            raise FileError(tr("CSV 구조 오류 — 행마다 컬럼 수와 구분자가 같은지 확인하세요. ({0})", e)) from e
 
 
 # ---------------------------------------------------------------- 문자열 정규화/판정
@@ -520,7 +522,7 @@ def convert_column(a: pa.Array, t: str, null_tokens: list, tz: str) -> tuple:
         try:
             out = _bisect_cast(a, lambda x: pc.cast(x, options=opts), target)
         except (pa.ArrowNotImplementedError, pa.ArrowTypeError) as e:
-            raise FileError(f"{a.type} 값을 {t} 로 변환할 수 없습니다. 대상 타입을 바꿔 주세요.") from e
+            raise FileError(tr("{0} 값을 {1} 로 변환할 수 없습니다. 대상 타입을 바꿔 주세요.", a.type, t)) from e
     if isinstance(out, pa.ChunkedArray):
         out = out.combine_chunks()
     return out, pc.and_(pc.is_valid(a), pc.is_null(out)), a
@@ -542,7 +544,7 @@ def convert(src: Source, targets: list, out_path: str, null_tokens: list, tz: st
                 try:
                     out, bad, orig = convert_column(cols[idx], t, null_tokens, tz)
                 except FileError as e:
-                    raise FileError(f"컬럼 '{name}': {e}") from e
+                    raise FileError(tr("컬럼 '{0}': {1}", name, e)) from e
                 n_bad = pc.sum(bad).as_py() or 0
                 if n_bad:
                     counts[name] = counts.get(name, 0) + n_bad

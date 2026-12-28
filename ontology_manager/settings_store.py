@@ -7,6 +7,7 @@ import tempfile
 from dataclasses import replace
 
 from config import Settings
+from i18n import tr
 
 PATH = os.environ.get("OM_SETTINGS") or os.path.join(
     os.path.expanduser("~"), ".ontology_manager", "settings.json")
@@ -63,7 +64,7 @@ def load(env: Settings, path: str = "") -> dict:
     except FileNotFoundError:
         return data
     except (OSError, ValueError) as e:
-        raise SettingsError(f"설정 파일을 읽을 수 없습니다: {path or PATH} ({e})") from e
+        raise SettingsError(tr("설정 파일을 읽을 수 없습니다: {0} ({1})", path or PATH, e)) from e
     for k, v in saved.items():
         if k == "doc_classes" and isinstance(v, dict):
             data[k] = v             # 지운 등급이 기본값으로 되살아나지 않게 통째로 바꾼다

@@ -5,6 +5,7 @@ import re
 from fnmatch import fnmatchcase
 
 from governance import GovError
+from i18n import tr
 
 MAX_TABLES = 150
 STAGING = re.compile(r"\.stg_\d{14}_[0-9a-f]{8}$")      # 적재할 때 잠깐 만들었다 지우는 테이블
@@ -22,7 +23,7 @@ def _alive(refs) -> list:
 
 def read_nodes(atlas, names: list | None, db: str = "", step=lambda m: None) -> tuple:
     """→ (노드 목록, 상한 때문에 뺀 것이 있는지, Atlas 에 없는 테이블 이름)"""
-    step("Atlas 에서 테이블 찾는 중")
+    step(tr("Atlas 에서 테이블 찾는 중"))
     hits, missing = {}, []
     if names is None:
         found = atlas.find_tables(db + ".", MAX_TABLES + 1)
@@ -38,7 +39,7 @@ def read_nodes(atlas, names: list | None, db: str = "", step=lambda m: None) -> 
     guids = [hits[n] for n in sorted(hits)][:MAX_TABLES]
     nodes = []
     for i in range(0, len(guids), 25):
-        step(f"테이블 상세 읽는 중 ({min(i + 25, len(guids))}/{len(guids)})")
+        step(tr("테이블 상세 읽는 중 ({0}/{1})", min(i + 25, len(guids)), len(guids)))
         d = atlas.entities(guids[i:i + 25])
         ref = d.get("referredEntities") or {}
         for e in d.get("entities") or []:
@@ -136,23 +137,23 @@ def relate(atlas, tag: str, src: str, src_col: str, dst: str, dst_col: str, labe
     """컬럼에 관계 태그를 붙인다. 이미 다른 곳에 연결된 컬럼은 바꾸지 않고 알린다."""
     d = atlas.classification(tag)
     if d is None:
-        atlas.create_classification(tag, "다른 테이블의 키를 가리키는 컬럼", attributes=ATTRS)
+        atlas.create_classification(tag, tr("다른 테이블의 키를 가리키는 컬럼"), attributes=ATTRS)
         have = {a.lower(): a for a in ATTRS}
     else:
         have = {a["name"].lower().replace("_", ""): a["name"] for a in d.get("attributeDefs") or []}
         if not {"reftable", "refcolumn"} <= set(have):
-            raise GovError(f"분류 {tag} 에 refTable, refColumn 속성이 없습니다. 관리에서 관계 태그 이름을 바꾸세요.")
+            raise GovError(tr("분류 {0} 에 refTable, refColumn 속성이 없습니다. 관리에서 관계 태그 이름을 바꾸세요.", tag))
     nodes, _, _ = read_nodes(atlas, list(dict.fromkeys([src, dst])))
     by = {n["id"]: {c["name"]: c for c in n["columns"]} for n in nodes}
     for t, c in ((src, src_col), (dst, dst_col)):
         if c not in by.get(t, {}):
-            raise GovError(f"Atlas 에 {t}.{c} 이(가) 없습니다. 테이블을 만든 직후라면 잠시 뒤 다시 하세요.")
+            raise GovError(tr("Atlas 에 {0}.{1} 이(가) 없습니다. 테이블을 만든 직후라면 잠시 뒤 다시 하세요.", t, c))
     old = next((t for t in by[src][src_col]["tags"] if t["name"] == tag and t["own"]), None)
     if old:
         now = f"{_attr(old, 'reftable')}.{_attr(old, 'refcolumn')}".lower()
         if now in (f"{dst}.{dst_col}", f"{dst.split('.', 1)[1]}.{dst_col}"):
             return "이미 있음"
-        raise GovError(f"{src}.{src_col} 은(는) 이미 {now} 에 연결되어 있습니다. 먼저 해제하세요.")
+        raise GovError(tr("{0}.{1} 은(는) 이미 {2} 에 연결되어 있습니다. 먼저 해제하세요.", src, src_col, now))
     values = {have["reftable"]: dst, have["refcolumn"]: dst_col}
     if label and "relationname" in have:
         values[have["relationname"]] = label
@@ -215,8 +216,8 @@ def policies_for(name: str, tags: dict, hive: list, tag_policies: list, describe
         if "table" in res and _hit(p, "database", db) and _hit(p, "table", table):
             cols = (res.get("column") or {}).get("values") or ["*"]
             wide = "*" in [str(v) for v in res["table"].get("values") or []]
-            out.append({**describe(p), "source": "리소스", "target": ("DB 전체" if wide else "이 테이블") + ("" if "*" in cols else f" 컬럼 {', '.join(cols)}")})
-    return sorted(out, key=lambda x: (x["source"] != "태그", x["target"].startswith("DB 전체")))
+            out.append({**describe(p), "source": "리소스", "target": (tr("DB 전체") if wide else tr("이 테이블")) + ("" if "*" in cols else tr(" 컬럼 {0}", ', '.join(cols)))})
+    return sorted(out, key=lambda x: (x["source"] != "태그", x["target"].startswith(tr("DB 전체"))))
 
 
 def terms(atlas, glossary_guid: str) -> list:

@@ -4,6 +4,8 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass, field
 
+from i18n import tr
+
 IDENT = re.compile(r"^[a-z_][a-z0-9_]{0,127}$")
 SIMPLE_TYPES = ["STRING", "INT", "BIGINT", "DOUBLE", "FLOAT", "BOOLEAN", "DATE", "TIMESTAMP"]
 
@@ -40,8 +42,7 @@ def quote_str(s: str) -> str:
 def check_ident(name: str, what: str) -> str:
     n = name.strip().lower()
     if not IDENT.match(n):
-        raise DdlError(f"{what} 이름 '{name}' 은(는) 사용할 수 없습니다. "
-                       "영문 소문자·숫자·밑줄만 쓰고 숫자로 시작하지 않아야 합니다.")
+        raise DdlError(tr("{0} 이름 '{1}' 은(는) 사용할 수 없습니다. 영문 소문자·숫자·밑줄만 쓰고 숫자로 시작하지 않아야 합니다.", what, name))
     return n
 
 
@@ -83,7 +84,7 @@ def map_type(text: str) -> tuple[str, str, str]:
     """'VARCHAR2(20) NOT NULL' → ('STRING', 원본 타입, 나머지). 지원하지 않으면 DdlError."""
     m = _TYPE_RE.match(text)
     if not m:
-        raise DdlError(f"타입을 해석할 수 없습니다: '{text.strip()}'")
+        raise DdlError(tr("타입을 해석할 수 없습니다: '{0}'", text.strip()))
     base = re.sub(r"\s+", " ", m.group(1)).upper()
     suffix = re.sub(r"\s+", " ", m.group(3) or "").strip().upper()
     raw = (base + (m.group(2) or "") + (" " + suffix if suffix else "")).upper()
@@ -108,7 +109,7 @@ def map_type(text: str) -> tuple[str, str, str]:
         else:
             p, s = (38, 10) if base == "NUMBER" else (9, 0)
         if not (1 <= p <= 38 and 0 <= s <= p):
-            raise DdlError(f"{raw}: DECIMAL 은 정밀도 1~38, 스케일은 정밀도 이하여야 합니다.")
+            raise DdlError(tr("{0}: DECIMAL 은 정밀도 1~38, 스케일은 정밀도 이하여야 합니다.", raw))
         t = f"DECIMAL({p},{s})"
     elif base in _STR:
         t = "STRING"
@@ -117,7 +118,7 @@ def map_type(text: str) -> tuple[str, str, str]:
     elif base in _TS:
         t = "TIMESTAMP"
     else:
-        raise DdlError(f"지원하지 않는 타입입니다: {raw}")
+        raise DdlError(tr("지원하지 않는 타입입니다: {0}", raw))
     return t, raw, rest
 
 
@@ -133,7 +134,7 @@ def _scan(sql: str) -> tuple[str, str]:
         elif sql.startswith("/*", i):
             j = sql.find("*/", i + 2)
             if j < 0:
-                raise DdlError("닫히지 않은 주석(/*)이 있습니다.")
+                raise DdlError(tr("닫히지 않은 주석(/*)이 있습니다."))
             out.append(" "); mask.append(" ")
             i = j + 2
         elif c in "'\"`":
@@ -149,7 +150,7 @@ def _scan(sql: str) -> tuple[str, str]:
                 else:
                     j += 1
             if j >= n:
-                raise DdlError(f"닫히지 않은 따옴표({c})가 있습니다.")
+                raise DdlError(tr("닫히지 않은 따옴표({0})가 있습니다.", c))
             out.append(sql[i:j + 1]); mask.append(c + "x" * (j - i - 1) + c)
             i = j + 1
         else:
@@ -178,7 +179,7 @@ def _close(mask: str, start: int) -> int:
         depth += {"(": 1, ")": -1}.get(mask[i], 0)
         if depth == 0:
             return i
-    raise DdlError("괄호가 닫히지 않았습니다.")
+    raise DdlError(tr("괄호가 닫히지 않았습니다."))
 
 
 def _unquote(s: str) -> str:
@@ -216,7 +217,7 @@ def _partition(item: str) -> str:
     m = re.match(rf"^({_NAME})(?:\s+IDENTITY)?$", item, re.I)
     if m:
         return m.group(1).strip("`\"[]").lower()
-    raise DdlError(f"파티션 정의를 해석할 수 없습니다: '{item}'")
+    raise DdlError(tr("파티션 정의를 해석할 수 없습니다: '{0}'", item))
 
 
 def parse_ddl(sql: str, default_db: str) -> TableSpec:
@@ -226,7 +227,7 @@ def parse_ddl(sql: str, default_db: str) -> TableSpec:
     for t, m in _split(text, mask, ";"):
         if re.match(r"\s*CREATE\s+(?:EXTERNAL\s+|GLOBAL\s+|TEMPORARY\s+|TRANSACTIONAL\s+)*TABLE\b", m, re.I):
             if create:
-                raise DdlError("CREATE TABLE 문은 한 번에 하나만 처리할 수 있습니다.")
+                raise DdlError(tr("CREATE TABLE 문은 한 번에 하나만 처리할 수 있습니다."))
             create = (t, m)
             continue
         c = re.match(rf"\s*COMMENT\s+ON\s+(TABLE|COLUMN)\s+({_QNAME})\s+IS\s+('.*')\s*$", t, re.I | re.S)
@@ -235,19 +236,19 @@ def parse_ddl(sql: str, default_db: str) -> TableSpec:
         elif c:
             table_comment = _unquote(c.group(3))
         else:
-            notes.append(f"실행하지 않고 무시한 문장: {' '.join(t.split())[:60]}")
+            notes.append(tr("실행하지 않고 무시한 문장: {0}", ' '.join(t.split())[:60]))
     if not create:
-        raise DdlError("CREATE TABLE 문을 찾지 못했습니다.")
+        raise DdlError(tr("CREATE TABLE 문을 찾지 못했습니다."))
 
     t, m = create
     head = re.match(rf"\s*CREATE\s+(.*?)TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?({_QNAME})\s*(\()?", t, re.I | re.S)
     if not head or not head.group(3):
-        raise DdlError("컬럼 목록이 있는 CREATE TABLE 문만 지원합니다 (LIKE / AS SELECT 는 불가).")
+        raise DdlError(tr("컬럼 목록이 있는 CREATE TABLE 문만 지원합니다 (LIKE / AS SELECT 는 불가)."))
     if "EXTERNAL" in head.group(1).upper():
-        notes.append("EXTERNAL 제거 — Impala 는 새 Iceberg 테이블을 CREATE TABLE 로 만듭니다.")
+        notes.append(tr("EXTERNAL 제거 — Impala 는 새 Iceberg 테이블을 CREATE TABLE 로 만듭니다."))
     parts = _name_parts(head.group(2))
-    table = check_ident(parts[-1], "테이블")
-    db = check_ident(parts[-2] if len(parts) > 1 else default_db, "데이터베이스")
+    table = check_ident(parts[-1], tr("테이블"))
+    db = check_ident(parts[-2] if len(parts) > 1 else default_db, tr("데이터베이스"))
 
     open_, close = head.end() - 1, _close(m, head.end() - 1)
     columns: list[Column] = []
@@ -255,10 +256,10 @@ def parse_ddl(sql: str, default_db: str) -> TableSpec:
     def add_column(ct: str, cm: str) -> None:
         mm = re.match(rf"\s*({_NAME})\s+(.*)$", ct, re.S)
         if not mm:
-            raise DdlError(f"컬럼 정의를 해석할 수 없습니다: '{ct.strip()}'")
-        name = check_ident(mm.group(1).strip("`\"[]"), "컬럼")
+            raise DdlError(tr("컬럼 정의를 해석할 수 없습니다: '{0}'", ct.strip()))
+        name = check_ident(mm.group(1).strip("`\"[]"), tr("컬럼"))
         if any(c.name == name for c in columns):
-            raise DdlError(f"컬럼 '{name}' 이(가) 중복되었습니다.")
+            raise DdlError(tr("컬럼 '{0}' 이(가) 중복되었습니다.", name))
         off = mm.start(2)
         # 타입 뒤의 COMMENT 를 떼고 타입만 해석
         cpos = re.search(r"\bCOMMENT\b", cm[off:], re.I)
@@ -267,12 +268,12 @@ def parse_ddl(sql: str, default_db: str) -> TableSpec:
         if raw.replace(" ", "") != typ and not (raw == "INTEGER" and typ == "INT"):
             notes.append(f"{name}: {raw} → {typ}")
         if rest.strip():
-            notes.append(f"{name}: '{' '.join(rest.split())}' 제약은 적용되지 않습니다.")
+            notes.append(tr("{0}: '{1}' 제약은 적용되지 않습니다.", name, ' '.join(rest.split())))
         columns.append(Column(name, typ, _comment(ct, cm) or col_comments.get(name, "")))
 
     for ct, cm in _split(t[open_ + 1:close], m[open_ + 1:close], ","):
         if re.match(r"\s*(CONSTRAINT|PRIMARY\s+KEY|FOREIGN\s+KEY|UNIQUE|CHECK|INDEX|KEY)\b", cm, re.I):
-            notes.append(f"제약/인덱스 무시: {' '.join(ct.split())[:60]}")
+            notes.append(tr("제약/인덱스 무시: {0}", ' '.join(ct.split())[:60]))
         else:
             add_column(ct, cm)
 
@@ -291,7 +292,7 @@ def parse_ddl(sql: str, default_db: str) -> TableSpec:
         return mm, end
 
     if re.match(r"\s*AS\b", tmask, re.I) or re.search(r"\bSELECT\b", tmask, re.I):
-        raise DdlError("CREATE TABLE ... AS SELECT 는 지원하지 않습니다.")
+        raise DdlError(tr("CREATE TABLE ... AS SELECT 는 지원하지 않습니다."))
 
     partitions: list[str] = []
     got = take(r"\bPARTITIONED\s+BY\s*(?:SPEC\s*)?\(")
@@ -322,13 +323,13 @@ def parse_ddl(sql: str, default_db: str) -> TableSpec:
     take(r"\bSTORED\s+(?:BY|AS)\s+ICEBERG\b")
     extra = " ".join("".join(leftover).split())
     if extra:
-        notes.append(f"무시한 절: {extra[:80]}")
+        notes.append(tr("무시한 절: {0}", extra[:80]))
 
     if props.pop("format-version", "2") != "2":
-        notes.append("format-version 을 '2' 로 고정했습니다.")
+        notes.append(tr("format-version 을 '2' 로 고정했습니다."))
     for k in ("transactional", "transactional_properties"):
         if props.pop(k, None) is not None:
-            notes.append(f"TBLPROPERTIES '{k}' 제거 (Hive ACID 전용)")
+            notes.append(tr("TBLPROPERTIES '{0}' 제거 (Hive ACID 전용)", k))
 
     spec = TableSpec(db, table, columns, partitions, table_comment, location, props, notes)
     validate(spec)
@@ -345,32 +346,32 @@ _ALLOWED = {
 
 
 def validate(spec: TableSpec) -> None:
-    check_ident(spec.db, "데이터베이스")
-    check_ident(spec.table, "테이블")
+    check_ident(spec.db, tr("데이터베이스"))
+    check_ident(spec.table, tr("테이블"))
     if not spec.columns:
-        raise DdlError("컬럼이 하나도 없습니다.")
+        raise DdlError(tr("컬럼이 하나도 없습니다."))
     types = {}
     for c in spec.columns:
-        c.name = check_ident(c.name, "컬럼")
+        c.name = check_ident(c.name, tr("컬럼"))
         if c.name in types:
-            raise DdlError(f"컬럼 이름 '{c.name}' 이(가) 중복되었습니다.")
+            raise DdlError(tr("컬럼 이름 '{0}' 이(가) 중복되었습니다.", c.name))
         c.type = map_type(c.type)[0]
         types[c.name] = c.type
         if len(c.comment) > 256:
-            raise DdlError(f"컬럼 '{c.name}' 의 COMMENT 는 256자 이하여야 합니다.")
+            raise DdlError(tr("컬럼 '{0}' 의 COMMENT 는 256자 이하여야 합니다.", c.name))
     for p in spec.partitions:
         m = re.match(r"^(?:([A-Z]+)\((?:(\d+), )?)?([a-z0-9_]+)\)?$", p)
         if not m or m.group(3) not in types:
-            raise DdlError(f"파티션 '{p}' 의 컬럼이 테이블에 없습니다.")
+            raise DdlError(tr("파티션 '{0}' 의 컬럼이 테이블에 없습니다.", p))
         fn, num, col = m.groups()
         if not fn:
             continue
         if fn not in _ALLOWED:
-            raise DdlError(f"지원하지 않는 파티션 변환입니다: {fn}")
+            raise DdlError(tr("지원하지 않는 파티션 변환입니다: {0}", fn))
         if (fn in ("BUCKET", "TRUNCATE")) != bool(num and int(num) > 0):
-            raise DdlError(f"파티션 '{p}': {fn} 의 숫자 인자를 확인하세요.")
+            raise DdlError(tr("파티션 '{0}': {1} 의 숫자 인자를 확인하세요.", p, fn))
         if types[col].split("(")[0] not in _ALLOWED[fn]:
-            raise DdlError(f"파티션 '{p}': {types[col]} 컬럼에는 {fn} 을(를) 쓸 수 없습니다.")
+            raise DdlError(tr("파티션 '{0}': {1} 컬럼에는 {2} 을(를) 쓸 수 없습니다.", p, types[col], fn))
 
 
 def build_ddl(spec: TableSpec) -> str:

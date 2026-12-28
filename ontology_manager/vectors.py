@@ -16,6 +16,7 @@ import requests
 
 import ontology
 from governance import GovError, Rest, ca_verify
+from i18n import tr
 
 ROLE = "ranger_role"                # 7.3.2 문서 단위 권한이 보는 필드. 이름을 바꿀 수 없다
 PREFIX = "docs_"
@@ -35,7 +36,7 @@ def local(url: str) -> bool:
 def index_name(v) -> str:
     v = str(v or "").strip().lower()
     if not INDEX.fullmatch(v) or v.endswith("_images"):
-        raise GovError(f"인덱스 이름은 {PREFIX} 로 시작하고 영문 소문자, 숫자, 밑줄, 하이픈만 쓸 수 있습니다 (_images 로 끝나는 이름은 이미지용입니다).")
+        raise GovError(tr("인덱스 이름은 {0} 로 시작하고 영문 소문자, 숫자, 밑줄, 하이픈만 쓸 수 있습니다 (_images 로 끝나는 이름은 이미지용입니다).", PREFIX))
     return v
 
 
@@ -43,9 +44,9 @@ def role_names(v) -> list:
     out = list(dict.fromkeys(str(x).strip() for x in v or [] if str(x).strip()))
     bad = [x for x in out if not ROLE_NAME.fullmatch(x)]
     if bad:
-        raise GovError(f"역할 이름에 쓸 수 없는 문자가 있습니다: {', '.join(bad)[:200]}")
+        raise GovError(tr("역할 이름에 쓸 수 없는 문자가 있습니다: {0}", ', '.join(bad)[:200]))
     if not out:                     # 역할이 없는 문서는 모두에게 보이므로 어떤 경로로도 저장하지 않는다
-        raise GovError("볼 수 있는 역할을 하나 이상 정하세요. 역할이 없는 문서는 인덱스를 쓸 수 있는 모두에게 보이므로 저장하지 않습니다.")
+        raise GovError(tr("볼 수 있는 역할을 하나 이상 정하세요. 역할이 없는 문서는 인덱스를 쓸 수 있는 모두에게 보이므로 저장하지 않습니다."))
     return out
 
 
@@ -53,9 +54,9 @@ def role_names(v) -> list:
 def embed(docs: dict, llm: dict, ca: str, secrets: dict, texts: list, query: bool = False) -> list:
     base, model = docs["embed_url"].rstrip("/"), docs["embed_model"]
     if not base or not model:
-        raise GovError("임베딩 엔드포인트 주소와 모델을 관리 > 문서 검색 에서 입력하세요.")
+        raise GovError(tr("임베딩 엔드포인트 주소와 모델을 관리 > 문서 검색 에서 입력하세요."))
     if not base.startswith("https://") and not local(base):
-        raise GovError("임베딩 주소는 https:// 로 시작해야 합니다.")
+        raise GovError(tr("임베딩 주소는 https:// 로 시작해야 합니다."))
     auto = False
     if secrets.get("docs:embed_token"):
         tok = secrets["docs:embed_token"]
@@ -64,7 +65,7 @@ def embed(docs: dict, llm: dict, ca: str, secrets: dict, texts: list, query: boo
     elif urlsplit(base).netloc == urlsplit(llm["base_url"]).netloc:
         tok = ontology._fixed_token(llm, secrets)       # LLM 토큰은 LLM 과 같은 서버로만 보낸다
     else:
-        raise GovError("임베딩 토큰이 없습니다. 관리 > 문서 검색 에서 토큰을 입력하거나, LLM 인증을 CDP Access Key 로 바꾸세요.")
+        raise GovError(tr("임베딩 토큰이 없습니다. 관리 > 문서 검색 에서 토큰을 입력하거나, LLM 인증을 CDP Access Key 로 바꾸세요."))
     mode = docs["embed_input"]
     if mode == "e5":
         texts = [("query: " if query else "passage: ") + t for t in texts]
@@ -83,18 +84,18 @@ def embed(docs: dict, llm: dict, ca: str, secrets: dict, texts: list, query: boo
         if r.status_code == 404 and base.endswith("/v1") and not base.endswith("/openai/v1"):
             r = post(base[:-3] + "/openai/v1", tok)
     except requests.RequestException as e:
-        raise GovError(f"임베딩 연결 실패: {type(e).__name__}") from e
+        raise GovError(tr("임베딩 연결 실패: {0}", type(e).__name__)) from e
     if r.status_code in (301, 302, 303, 307, 401, 403):
-        raise GovError(f"임베딩 인증 실패 (HTTP {r.status_code}): 토큰이 만료되었거나 이 엔드포인트에 권한이 없습니다.")
+        raise GovError(tr("임베딩 인증 실패 (HTTP {0}): 토큰이 만료되었거나 이 엔드포인트에 권한이 없습니다.", r.status_code))
     if r.status_code != 200:
-        raise GovError(f"임베딩 호출 실패 (HTTP {r.status_code}): {r.text[:300]}")
+        raise GovError(tr("임베딩 호출 실패 (HTTP {0}): {1}", r.status_code, r.text[:300]))
     try:
         out = [d["embedding"] for d in sorted(r.json()["data"], key=lambda d: d.get("index", 0))]
         dims = {len(v) for v in out}
     except (ValueError, KeyError, TypeError) as e:
-        raise GovError("임베딩 응답 형식이 OpenAI 와 다릅니다. 엔드포인트 주소를 확인하세요.") from e
+        raise GovError(tr("임베딩 응답 형식이 OpenAI 와 다릅니다. 엔드포인트 주소를 확인하세요.")) from e
     if len(out) != len(texts) or len(dims) != 1 or not dims.pop():
-        raise GovError("임베딩 개수나 차원이 요청과 맞지 않습니다.")
+        raise GovError(tr("임베딩 개수나 차원이 요청과 맞지 않습니다."))
     return out
 
 
@@ -121,9 +122,9 @@ class Search(Rest):
             m = old.get("mappings") or {}
             prop, meta = m.get("properties") or {}, (m.get("_meta") or {}).get("om") or {}
             if (prop.get(ROLE) or {}).get("type") != "keyword" or (prop.get("vector") or {}).get("type") != "knn_vector" or not meta:
-                raise GovError(f"{name} 은 이 앱이 만든 인덱스가 아닙니다. 다른 이름을 쓰세요.")
+                raise GovError(tr("{0} 은 이 앱이 만든 인덱스가 아닙니다. 다른 이름을 쓰세요.", name))
             if prop["vector"].get("dimension") != dim or meta.get("model") != model or meta.get("input") != mode:
-                raise GovError(f"{name} 은 다른 임베딩 설정({meta.get('model')}, {prop['vector'].get('dimension')}차원)으로 만들었습니다. 새 인덱스를 쓰세요.")
+                raise GovError(tr("{0} 은 다른 임베딩 설정({1}, {2}차원)으로 만들었습니다. 새 인덱스를 쓰세요.", name, meta.get('model'), prop['vector'].get('dimension')))
         else:
             key, off = {"type": "keyword"}, {"type": "object", "enabled": False}
             self.call("PUT", f"/{name}", body={
@@ -136,7 +137,7 @@ class Search(Rest):
             made = True
         img = self.index(name + "_images")
         if img and (((img.get("mappings") or {}).get("properties") or {}).get(ROLE) or {}).get("type") != "keyword":
-            raise GovError(f"{name}_images 에 권한 필드가 없습니다. 다른 이름을 쓰세요.")
+            raise GovError(tr("{0}_images 에 권한 필드가 없습니다. 다른 이름을 쓰세요.", name))
         if not img:
             key = {"type": "keyword"}
             self.call("PUT", f"/{name}_images", body={
@@ -205,7 +206,7 @@ class Search(Rest):
         try:
             bad = self.bulk([("index", name, i, {ROLE: [role]})])
             if bad or self.roles_of([(name, i)]).get((name, i)) != [role]:
-                raise GovError(f"확인용 문서를 저장하지 못했습니다. {bad[0][1] if bad else ''}")
+                raise GovError(tr("확인용 문서를 저장하지 못했습니다. {0}", bad[0][1] if bad else ''))
             d = self.call("POST", f"/{name}/_search", body={"size": 1, "query": {"ids": {"values": [i]}}}) or {}
             return {"on": not (d.get("hits") or {}).get("hits"), "at": time.time()}
         finally:
@@ -229,4 +230,4 @@ def read_registry(path: str) -> dict:
     except FileNotFoundError:
         return {}
     except (OSError, ValueError) as e:
-        raise GovError(f"문서 목록 파일을 읽을 수 없습니다: {os.path.basename(path)}") from e
+        raise GovError(tr("문서 목록 파일을 읽을 수 없습니다: {0}", os.path.basename(path))) from e
