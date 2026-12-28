@@ -1,0 +1,20 @@
+name: unpack
+on:
+  push:
+    paths: [".github/workflows/unpack.yml"]
+permissions:
+  contents: write
+jobs:
+  unpack:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          echo "1cd80683c153fb81c486ac32642a0d0c74a1f726694db52b0748eeae073add3b  ontology_manager_update.zip" | sha256sum -c
+          unzip -o -q ontology_manager_update.zip
+          rm ontology_manager_update.zip
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git commit -q -m "Add Korean and English UI by browser language"
+          git push
