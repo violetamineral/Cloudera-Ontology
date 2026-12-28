@@ -1,11 +1,44 @@
 # Cloudera Ontology Manager (AMP)
 
-<details>
+<details open>
 <summary><b>🇰🇷 한국어</b></summary>
 
 <br>
 
-데이터 적재 → 온톨로지 자동 생성 또는 온톨로지 구성 → 온톨로지 그래프 → 권한 설정을 한 화면에서 하는 Cloudera AI 앱입니다. 기능 설명은 [ontology_manager/README.md](ontology_manager/README.md) 에 있습니다.
+데이터 적재 → 온톨로지 자동 생성 또는 온톨로지 구성 → 온톨로지 그래프 → 권한 설정을 한 화면에서 하는 Cloudera AI 앱입니다. 화면은 브라우저 언어에 맞춰 한국어나 영어로 나옵니다. 기능 설명은 [ontology_manager/README.md](ontology_manager/README.md) 에 있습니다.
+
+## 화면으로 보는 흐름
+
+제조 테스트 데이터(제품, 작업자, 생산 실적, 품질 검사 테이블 4개)로 찍은 예시 화면입니다. 2번과 3번은 둘 중 하나만 해도 됩니다.
+
+### 1. 데이터 적재
+데이터 파일과 DDL 을 끌어 놓으면 파일 이름으로 테이블을 찾아 줍니다. **점검**을 누르면 실행할 DDL 을 먼저 볼 수 있고, 확인한 뒤 Iceberg 테이블로 적재합니다.
+
+![데이터 적재 화면](docs/images/ko-1-load.jpg)
+
+### 2. 온톨로지 자동 생성 (문서가 없을 때)
+테이블 이름, 컬럼, 설명을 LLM 이 읽고 분류(태그), 용어, 관계, 권한을 제안합니다. 근거를 보고 고치거나 체크를 뺀 뒤 Atlas 에 적용합니다.
+
+![온톨로지 자동 생성 화면](docs/images/ko-2-auto.jpg)
+
+### 3. 온톨로지 구성 (업무지시서나 용어집이 있을 때)
+문서를 올리면 내용을 테이블과 컬럼에 매핑합니다. Excel 표는 그대로 읽고, Word 는 LLM 이 읽습니다. 문서의 어느 부분에서 나온 제안인지 함께 보여 줍니다.
+
+![온톨로지 구성 화면](docs/images/ko-3-setup.jpg)
+
+### 4. 온톨로지 그래프
+적용한 결과를 테이블 관계로 보여 줍니다. 테이블을 누르면 그 테이블을 적재한 원본 파일이 점선 상자로 나타납니다.
+
+![온톨로지 그래프 화면](docs/images/ko-4-graph.jpg)
+
+같은 화면의 상세 창에는 컬럼별 태그와 용어, 관계, Ranger 정책, 리니지가 나옵니다. 리니지는 파일 적재, SQL 처럼 어떤 작업이었는지 구분해 보여 줍니다.
+
+![테이블 상세와 리니지 화면](docs/images/ko-5-detail.jpg)
+
+### 5. 권한 설정
+붙인 태그마다 조회 허용, 차단, 마스킹과 대상을 정합니다. **미리 보기**로 확인한 뒤 Ranger 태그 정책으로 적용합니다.
+
+![권한 설정 화면](docs/images/ko-6-access.jpg)
 
 ## 배포
 
@@ -27,12 +60,45 @@
 
 </details>
 
-<details open>
+<details>
 <summary><b>🇺🇸 English</b></summary>
 
 <br>
 
-This Cloudera AI app takes you from loading data to automatic or document-based ontology setup, the ontology graph and access control on one screen. The screens are shown in Korean or English, following the language set in Chrome. For a description of the features, see [ontology_manager/README.md](ontology_manager/README.md).
+This Cloudera AI app takes you from loading data to automatic or document-based ontology setup, the ontology graph and access control on one screen. The screens are shown in Korean or English, following the browser's language. For a description of the features, see [ontology_manager/README.md](ontology_manager/README.md).
+
+## How it works, screen by screen
+
+These example screens use manufacturing test data: four tables for products, workers, production and quality inspection. The data itself is in Korean. You only need one of steps 2 and 3.
+
+### 1. Data load
+Drop in data files and DDL, and the app matches them to tables by file name. **Check** shows the DDL before anything runs; then you load the files as Iceberg tables.
+
+![Data load screen](docs/images/en-1-load.jpg)
+
+### 2. Auto ontology (when you have no documents)
+The LLM reads table names, columns and comments, and suggests classifications (tags), terms, relationships and permissions. Check the evidence, edit or clear any item, then apply to Atlas.
+
+![Auto ontology screen](docs/images/en-2-auto.jpg)
+
+### 3. Ontology setup (when you have work instructions or a glossary)
+Upload documents to map their content to tables and columns. Excel tables are read directly and Word documents are read by the LLM. Each suggestion shows the part of the document it came from.
+
+![Ontology setup screen](docs/images/en-3-setup.jpg)
+
+### 4. Ontology graph
+Shows what you applied as relationships between tables. Click a table to show the source file it was loaded from as a dashed box.
+
+![Ontology graph screen](docs/images/en-4-graph.jpg)
+
+The details on the same screen list tags and terms by column, relationships, Ranger policies and lineage. Lineage shows what kind of work moved the data, such as a file load or SQL.
+
+![Table details and lineage screen](docs/images/en-5-detail.jpg)
+
+### 5. Access control
+For each tag, choose allow, deny or mask and who it applies to. Review it with **Preview**, then apply it as a Ranger tag policy.
+
+![Access control screen](docs/images/en-6-access.jpg)
 
 ## Deployment
 
