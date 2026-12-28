@@ -11,6 +11,8 @@ from urllib.parse import quote, urlsplit, urlunsplit
 
 import requests
 
+from i18n import tr
+
 TIMEOUT = 40
 
 
@@ -34,7 +36,7 @@ _ca: dict = {}
 def ca_verify(extra: str = ""):
     """requests 는 OS 인증서 저장소를 쓰지 않으므로 certifi + OS CA + 사설 CA 를 합친 파일을 만든다."""
     if extra and not os.path.isfile(extra):
-        raise GovError(f"CA 인증서 파일이 없습니다: {extra}")
+        raise GovError(tr("CA 인증서 파일이 없습니다: {0}", extra))
     if extra not in _ca:
         import certifi
         parts = [certifi.where(), "/etc/ssl/certs/ca-certificates.crt", "/etc/pki/tls/certs/ca-bundle.crt", extra]
@@ -53,24 +55,24 @@ def knox_login(gov: dict, user: str, password: str) -> dict:
     """KnoxSSO 로그인 → 토큰 발급. 비밀번호는 어디에도 남기지 않는다."""
     gw = gov["knox_url"].rstrip("/")
     if not gw:
-        raise GovError("Knox Gateway 주소가 없습니다. 관리 화면에서 입력하세요.")
+        raise GovError(tr("Knox Gateway 주소가 없습니다. 관리 화면에서 입력하세요."))
     verify, s = ca_verify(gov["ca_bundle"]), requests.Session()
     try:
         r = s.post(f"{gw}/{gov['sso_path']}", params={"originalUrl": f"{gw}/homepage/home/"}, auth=(user, password),
                    verify=verify, allow_redirects=False, timeout=TIMEOUT)
         cookie = s.cookies.get("hadoop-jwt")
         if not cookie:
-            raise GovError("Knox 로그인 실패: 아이디와 비밀번호를 확인하세요." if r.status_code in (401, 403)
-                           else f"Knox 로그인 실패 (HTTP {r.status_code})")
+            raise GovError(tr("Knox 로그인 실패: 아이디와 비밀번호를 확인하세요.") if r.status_code in (401, 403)
+                           else tr("Knox 로그인 실패 (HTTP {0})", r.status_code))
         r = requests.get(f"{gw}/{gov['token_path']}", cookies={"hadoop-jwt": cookie}, verify=verify,
                          allow_redirects=False, timeout=TIMEOUT)
     except requests.RequestException as e:
-        raise GovError(f"Knox 연결 실패: {type(e).__name__}") from e
+        raise GovError(tr("Knox 연결 실패: {0}", type(e).__name__)) from e
     if r.status_code != 200:
-        raise GovError(f"Knox 토큰 발급 실패 (HTTP {r.status_code})")
+        raise GovError(tr("Knox 토큰 발급 실패 (HTTP {0})", r.status_code))
     d = r.json()
     if not d.get("access_token"):
-        raise GovError("Knox 응답에 토큰이 없습니다.")
+        raise GovError(tr("Knox 응답에 토큰이 없습니다."))
     return {"token": d["access_token"], "passcode": d.get("passcode") or ""}
 
 
@@ -82,13 +84,13 @@ def negotiate(host: str) -> str:
     try:
         import kerberos
     except ImportError as e:
-        raise GovError("이 런타임에는 kerberos 모듈이 없습니다. 관리에서 다른 인증 방식을 고르세요.") from e
+        raise GovError(tr("이 런타임에는 kerberos 모듈이 없습니다. 관리에서 다른 인증 방식을 고르세요.")) from e
     try:
         _, ctx = kerberos.authGSSClientInit(f"HTTP@{host}")
         kerberos.authGSSClientStep(ctx, "")
         return "Negotiate " + kerberos.authGSSClientResponse(ctx)
     except kerberos.GSSError as e:
-        raise GovError(f"Kerberos 인증 실패: User Settings > Hadoop Authentication 에서 다시 인증한 뒤 앱을 재시작하세요. ({e.args[-1]})") from e
+        raise GovError(tr("Kerberos 인증 실패: User Settings > Hadoop Authentication 에서 다시 인증한 뒤 앱을 재시작하세요. ({0})", e.args[-1])) from e
 
 
 def clean_url(url: str, suffix: str = "") -> str:
@@ -109,9 +111,9 @@ class Rest:
 
     def __init__(self, base: str, cred: dict | None, ca: str = ""):
         if not base:
-            raise GovError(f"{self.name} 주소가 없습니다. 관리 화면에서 입력하세요.")
+            raise GovError(tr("{0} 주소가 없습니다. 관리 화면에서 입력하세요.", self.name))
         if not cred:
-            raise GovError("Atlas·Ranger 로그인이 필요합니다. 오른쪽 위의 로그인 단추를 누르세요.")
+            raise GovError(tr("Atlas·Ranger 로그인이 필요합니다. 오른쪽 위의 로그인 단추를 누르세요."))
         self.base, self.verify = base.rstrip("/"), ca_verify(ca)
         if cred["kind"] == "kerberos":
             self.modes = [{"kerberos": urlsplit(self.base).hostname}]
@@ -136,21 +138,21 @@ class Rest:
                                      cookies=mode.get("cookies"), auth=mode.get("auth"), verify=self.verify,
                                      timeout=TIMEOUT, allow_redirects=False)
             except requests.RequestException as e:
-                raise GovError(f"{self.name} 연결 실패: {type(e).__name__}") from e
+                raise GovError(tr("{0} 연결 실패: {1}", self.name, type(e).__name__)) from e
             if r.status_code not in denied:
                 self.modes = [mode, *self.modes[:i], *self.modes[i + 1:]]
                 break
         else:
-            raise GovError(f"{self.name} 인증 실패 (HTTP {r.status_code}): 로그인 정보나 티켓을 확인하세요.")
+            raise GovError(tr("{0} 인증 실패 (HTTP {1}): 로그인 정보나 티켓을 확인하세요.", self.name, r.status_code))
         if r.status_code in ok:
             return None
         if r.status_code >= 400:
-            raise GovError(f"{self.name} {'권한 없음' if r.status_code == 403 else '오류'} "
+            raise GovError(f"{self.name} {tr('권한 없음') if r.status_code == 403 else tr('오류')} "
                            f"(HTTP {r.status_code}): {self._message(r)}")
         try:
             return r.json() if r.content else {}
         except ValueError as e:
-            raise GovError(f"{self.name} 가 JSON 이 아닌 응답을 보냈습니다. 주소를 확인하세요.") from e
+            raise GovError(tr("{0} 가 JSON 이 아닌 응답을 보냈습니다. 주소를 확인하세요.", self.name)) from e
 
     @staticmethod
     def _message(r) -> str:
@@ -316,13 +318,13 @@ ITEM_KEY = {"allow": "policyItems", "deny": "denyPolicyItems", "mask": "dataMask
 
 def check_rule(rule: dict) -> None:
     if rule.get("kind") not in KINDS:
-        raise GovError("정책 종류가 올바르지 않습니다.")
+        raise GovError(tr("정책 종류가 올바르지 않습니다."))
     if not rule.get("tag"):
-        raise GovError("태그를 고르세요.")
+        raise GovError(tr("태그를 고르세요."))
     if not any(rule.get(k) for k in ("users", "groups", "roles")):
-        raise GovError(f"{rule['tag']}: 역할, 그룹, 사용자 중 하나 이상을 고르세요.")
+        raise GovError(tr("{0}: 역할, 그룹, 사용자 중 하나 이상을 고르세요.", rule['tag']))
     if rule["kind"] == "mask" and rule.get("mask") not in MASKS:
-        raise GovError(f"{rule['tag']}: 마스킹 방식을 고르세요.")
+        raise GovError(tr("{0}: 마스킹 방식을 고르세요.", rule['tag']))
 
 
 def plan_policies(rules: list, existing: list, service: str) -> list:
@@ -341,7 +343,7 @@ def plan_policies(rules: list, existing: list, service: str) -> list:
             else:
                 out[key] = ["create", {
                     "service": service, "name": f"OM {r['tag']} {'masking' if ptype else 'access'}", "policyType": ptype,
-                    "isEnabled": True, "isAuditEnabled": True, "description": "Cloudera Ontology Manager 에서 생성",
+                    "isEnabled": True, "isAuditEnabled": True, "description": tr("Cloudera Ontology Manager 에서 생성"),
                     "resources": {"tag": {"values": [r["tag"]], "isExcludes": False, "isRecursive": False}},
                     "policyItems": [], "denyPolicyItems": [], "dataMaskPolicyItems": []}]
         entry, item = out[key], policy_item(r)
@@ -364,20 +366,20 @@ def _same(a: dict, b: dict) -> bool:
 def describe(p: dict) -> dict:
     """리소스 정책까지 포함해 '누가 무엇을' 로 풀어 쓴다 (그래프의 정책 목록용)."""
     lines = []
-    for key, label in (("policyItems", "허용"), ("denyPolicyItems", "차단"), ("allowExceptions", "허용 예외"), ("denyExceptions", "차단 예외"),
-                       ("dataMaskPolicyItems", "마스킹"), ("rowFilterPolicyItems", "행 필터")):
+    for key, label in (("policyItems", tr("허용")), ("denyPolicyItems", tr("차단")), ("allowExceptions", tr("허용 예외")), ("denyExceptions", tr("차단 예외")),
+                       ("dataMaskPolicyItems", tr("마스킹")), ("rowFilterPolicyItems", tr("행 필터"))):
         for i in p.get(key) or []:
-            who = [f"{w} {n}" for k, w in (("roles", "역할"), ("groups", "그룹"), ("users", "사용자")) for n in i.get(k) or []]
+            who = [f"{w} {n}" for k, w in (("roles", tr("역할")), ("groups", tr("그룹")), ("users", tr("사용자"))) for n in i.get(k) or []]
             acc = [str(a["type"]).split(":")[-1] for a in i.get("accesses") or [] if a.get("isAllowed", True)]
             what = f"{label} {', '.join(dict.fromkeys(acc))}"
             if key == "dataMaskPolicyItems":
                 t = str((i.get("dataMaskInfo") or {}).get("dataMaskType", "")).split(":")[-1]
-                what = f"마스킹 ({MASKS.get(t, t)})"
+                what = tr("마스킹 ({0})", tr(MASKS.get(t, t)))
             if key == "rowFilterPolicyItems":
-                what = f"행 필터 ({(i.get('rowFilterInfo') or {}).get('filterExpr', '')})"
-            lines.append(f"{what}: {', '.join(who) or '없음'}")
+                what = tr("행 필터 ({0})", (i.get('rowFilterInfo') or {}).get('filterExpr', ''))
+            lines.append(f"{what}: {', '.join(who) or tr('없음')}")
     return {"id": p.get("id"), "name": p.get("name"), "enabled": p.get("isEnabled", True), "items": lines,
-            "type": {1: "마스킹", 2: "행 필터"}.get(p.get("policyType"), "접근")}
+            "type": {1: tr("마스킹"), 2: tr("행 필터")}.get(p.get("policyType"), tr("접근"))}
 
 
 def brief(p: dict) -> dict:
@@ -385,11 +387,11 @@ def brief(p: dict) -> dict:
     lines = []
     for kind, key in ITEM_KEY.items():
         for i in p.get(key) or []:
-            who = [f"{label} {n}" for k, label in (("roles", "역할"), ("groups", "그룹"), ("users", "사용자")) for n in i.get(k) or []]
-            how = KINDS[kind]
+            who = [f"{label} {n}" for k, label in (("roles", tr("역할")), ("groups", tr("그룹")), ("users", tr("사용자"))) for n in i.get(k) or []]
+            how = tr(KINDS[kind])
             if kind == "mask":
                 t = str((i.get("dataMaskInfo") or {}).get("dataMaskType", "")).split(":")[-1]
-                how += f" ({MASKS.get(t, t)})"
-            lines.append(f"{how}: {', '.join(who) or '없음'}")
+                how += f" ({tr(MASKS.get(t, t))})"
+            lines.append(f"{how}: {', '.join(who) or tr('없음')}")
     return {"id": p.get("id"), "name": p.get("name"), "tag": ", ".join(p["resources"]["tag"].get("values") or []),
-            "type": "마스킹" if p.get("policyType") == 1 else "접근", "enabled": p.get("isEnabled", True), "items": lines}
+            "type": tr("마스킹") if p.get("policyType") == 1 else tr("접근"), "enabled": p.get("isEnabled", True), "items": lines}

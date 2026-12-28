@@ -10,6 +10,7 @@ from dataclasses import replace
 from urllib.parse import quote, urlsplit
 
 from config import Settings
+from i18n import tr
 
 
 class HdfsError(RuntimeError):
@@ -21,9 +22,9 @@ def clean_path(path: str) -> str:
     if "://" in p:
         p = urlsplit(p).path
     if not p.startswith("/"):
-        raise HdfsError("HDFS 경로는 / 로 시작하는 절대 경로여야 합니다.")
+        raise HdfsError(tr("HDFS 경로는 / 로 시작하는 절대 경로여야 합니다."))
     if ".." in p.split("/") or re.search(r"[*?\[\]{}\\\x00-\x1f]", p):
-        raise HdfsError("HDFS 경로에 '..' 이나 와일드카드 문자를 쓸 수 없습니다.")
+        raise HdfsError(tr("HDFS 경로에 '..' 이나 와일드카드 문자를 쓸 수 없습니다."))
     p = re.sub(r"/+", "/", p)
     return p.rstrip("/") or "/"
 
@@ -31,9 +32,9 @@ def clean_path(path: str) -> str:
 def check_allowed(path: str, allowed: list) -> str:
     p = clean_path(path)
     if p == "/":
-        raise HdfsError("루트(/)는 지정할 수 없습니다.")
+        raise HdfsError(tr("루트(/)는 지정할 수 없습니다."))
     if allowed and not any(p == a or p.startswith(a + "/") for a in map(clean_path, allowed)):
-        raise HdfsError(f"허용되지 않은 경로입니다: {p} (허용: {', '.join(allowed)})")
+        raise HdfsError(tr("허용되지 않은 경로입니다: {0} (허용: {1})", p, ', '.join(allowed)))
     return p
 
 
@@ -60,10 +61,10 @@ class CliHdfs:
         try:
             r = subprocess.run(["hdfs", "dfs", *args], capture_output=True, text=True, env=self.env)
         except FileNotFoundError as e:
-            raise HdfsError("hdfs 명령을 찾을 수 없습니다.") from e
+            raise HdfsError(tr("hdfs 명령을 찾을 수 없습니다.")) from e
         if r.returncode not in ok:
             err = [x for x in r.stderr.splitlines() if x.strip() and " WARN " not in x and " INFO " not in x]
-            raise HdfsError("\n".join(err[-5:]) or f"hdfs dfs {args[0]} 실패 (코드 {r.returncode})")
+            raise HdfsError("\n".join(err[-5:]) or tr("hdfs dfs {0} 실패 (코드 {1})", args[0], r.returncode))
         return r.returncode, r.stdout
 
     def exists(self, path: str) -> bool:
@@ -108,14 +109,14 @@ class CliOzone(CliHdfs):
     def __init__(self, cfg: Settings):
         super().__init__(cfg)
         if not re.fullmatch(r"[\w.\-]+(:\d+)?", cfg.ozone_service):
-            raise HdfsError("Ozone 서비스 ID 가 없습니다. 설정 탭에서 입력하세요.")
+            raise HdfsError(tr("Ozone 서비스 ID 가 없습니다. 설정 탭에서 입력하세요."))
         self.prefix = f"ofs://{cfg.ozone_service}"
 
     def prepare(self, folder: str) -> None:
         # mkdir -p 는 볼륨·버킷까지 만들 수 있으므로, 오타로 새 버킷이 생기지 않게 먼저 확인한다
         bucket = "/" + "/".join(folder.split("/")[1:3])
         if not self.exists(bucket):
-            raise HdfsError(f"Ozone 버킷이 없습니다: {self.uri(bucket)} (경로는 /볼륨/버킷/폴더 형식입니다)")
+            raise HdfsError(tr("Ozone 버킷이 없습니다: {0} (경로는 /볼륨/버킷/폴더 형식입니다)", self.uri(bucket)))
 
 
 class WebHdfs:
@@ -145,13 +146,13 @@ class WebHdfs:
                 for chunk in r.iter_content(8 << 20):
                     f.write(chunk)
         except requests.RequestException as e:
-            raise HdfsError(f"WebHDFS 다운로드 실패: {e}") from e
+            raise HdfsError(tr("WebHDFS 다운로드 실패: {0}", e)) from e
 
     def __init__(self, cfg: Settings):
         import requests
         self.base = cfg.webhdfs_url
         if not self.base:
-            raise HdfsError("WEBHDFS_URL 이 설정되지 않았습니다.")
+            raise HdfsError(tr("WEBHDFS_URL 이 설정되지 않았습니다."))
         if "/webhdfs/v1" not in self.base:
             self.base += "/webhdfs/v1"
         self.s = requests.Session()
@@ -162,7 +163,7 @@ class WebHdfs:
             try:
                 from requests_kerberos import OPTIONAL, HTTPKerberosAuth
             except ImportError as e:
-                raise HdfsError("requests-kerberos 가 없습니다. DEPLOY.md 의 Kerberos 항목을 확인하세요.") from e
+                raise HdfsError(tr("requests-kerberos 가 없습니다. DEPLOY.md 의 Kerberos 항목을 확인하세요.")) from e
             self.s.auth = HTTPKerberosAuth(mutual_authentication=OPTIONAL)
         elif cfg.webhdfs_auth == "basic":
             self.s.auth = (cfg.hdfs_user, cfg.hdfs_password)
@@ -175,7 +176,7 @@ class WebHdfs:
             r = self.s.request(method, self.base + quote(path), params={"op": op, **self.params, **params},
                                allow_redirects=False, timeout=(10, 120), stream=stream)
         except requests.RequestException as e:
-            raise HdfsError(f"WebHDFS 접속 실패: {e}") from e
+            raise HdfsError(tr("WebHDFS 접속 실패: {0}", e)) from e
         return self._check(r, ok)
 
     @staticmethod
@@ -193,7 +194,7 @@ class WebHdfs:
 
     def mkdirs(self, path: str) -> None:
         if not self._call("PUT", path, "MKDIRS").json().get("boolean"):
-            raise HdfsError(f"디렉터리를 만들지 못했습니다: {path}")
+            raise HdfsError(tr("디렉터리를 만들지 못했습니다: {0}", path))
 
     def put(self, local: str, path: str, overwrite: bool = False) -> None:
         import requests
@@ -208,7 +209,7 @@ class WebHdfs:
                 r = send(url, data=f, headers={"Content-Type": "application/octet-stream"},
                          timeout=(10, 3600), **kw)
         except requests.RequestException as e:
-            raise HdfsError(f"WebHDFS 업로드 실패: {e}") from e
+            raise HdfsError(tr("WebHDFS 업로드 실패: {0}", e)) from e
         self._check(r, (200, 201))
 
     def listdir(self, path: str) -> list:
@@ -228,10 +229,10 @@ def check_folder(cfg: Settings, storage: str, path: str) -> str:
         return check_allowed(path, cfg.allowed_hdfs)
     host = urlsplit(path.strip()).netloc if "://" in path else ""
     if host and host != cfg.ozone_service:
-        raise HdfsError(f"경로의 Ozone 서비스({host})가 설정({cfg.ozone_service})과 다릅니다.")
+        raise HdfsError(tr("경로의 Ozone 서비스({0})가 설정({1})과 다릅니다.", host, cfg.ozone_service))
     p = check_allowed(path, cfg.allowed_ozone)
     if p.count("/") < 3:
-        raise HdfsError("Ozone 경로는 /볼륨/버킷/폴더 형식이어야 합니다.")
+        raise HdfsError(tr("Ozone 경로는 /볼륨/버킷/폴더 형식이어야 합니다."))
     return p
 
 
@@ -254,7 +255,7 @@ def get_store(cfg: Settings, storage: str = "hdfs"):
     if storage == "hdfs":
         return get_hdfs(cfg)
     if not shutil.which("hdfs"):
-        raise HdfsError("Ozone 에는 hdfs 명령이 필요합니다. Application 에 Hadoop CLI Add-on 을 켜세요.")
+        raise HdfsError(tr("Ozone 에는 hdfs 명령이 필요합니다. Application 에 Hadoop CLI Add-on 을 켜세요."))
     return CliOzone(cfg)
 
 
@@ -265,8 +266,7 @@ def get_hdfs(cfg: Settings):
     if kind == "webhdfs":
         return WebHdfs(cfg)
     if kind != "cli":
-        raise HdfsError(f"HDFS_BACKEND 값이 올바르지 않습니다: {kind}")
+        raise HdfsError(tr("HDFS_BACKEND 값이 올바르지 않습니다: {0}", kind))
     if not shutil.which("hdfs"):
-        raise HdfsError("hdfs 명령이 없고 WEBHDFS_URL 도 설정되지 않았습니다. "
-                        "Application 에 Hadoop CLI Runtime Add-on 을 켜거나 WEBHDFS_URL 을 지정하세요.")
+        raise HdfsError(tr("hdfs 명령이 없고 WEBHDFS_URL 도 설정되지 않았습니다. Application 에 Hadoop CLI Runtime Add-on 을 켜거나 WEBHDFS_URL 을 지정하세요."))
     return CliHdfs(cfg)

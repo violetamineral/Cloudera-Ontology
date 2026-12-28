@@ -13,6 +13,7 @@ import files
 from config import Settings
 from ddl import Column, DdlError, TableSpec, _name_parts, _QNAME, _scan, _split, build_ddl, normalize_names, parse_ddl
 from hdfs import HdfsError, check_folder, get_store, safe_filename
+from i18n import tr
 from impala_client import Impala, ImpalaError
 from services import LoadError, LoadReport, LoadRequest, _target_path, check_db, load, match_columns
 
@@ -163,11 +164,11 @@ def _infer_spec(db: str, table: str, parts: list, nulls: list) -> tuple:
             names = norm
             head = dict(zip(norm, src.headers))
         elif norm != names:
-            raise LoadError(f"{entry.name} 의 컬럼이 {parts[0][0].name} 과 다릅니다. DDL 을 함께 올리거나 테이블을 나누세요.")
+            raise LoadError(tr("{0} 의 컬럼이 {1} 과 다릅니다. DDL 을 함께 올리거나 테이블을 나누세요.", entry.name, parts[0][0].name))
         for n, t in zip(norm, prof.types):
             new = _merge_types(cols[n], t) if n in cols else t
             if n in cols and new != cols[n]:
-                notes.append(f"{n}: 파일마다 타입이 달라 {new} 로 정했습니다.")
+                notes.append(tr("{0}: 파일마다 타입이 달라 {1} 로 정했습니다.", n, new))
             cols[n] = new
     columns = [Column(n, cols[n], head[n][:256] if head[n].lower() != n else "") for n in names]
     return TableSpec(db, table, columns), notes
@@ -183,19 +184,19 @@ def make_plans(cfg: Settings, ddls: list, assigned: list, opt: Options, on_step=
     by_name = {d.table: d for d in ddls}
     plans = []
     for table, entries in groups.items():
-        on_step(f"{table or '(이름 없음)'} 확인")
+        on_step(tr("{0} 확인", table or tr("(이름 없음)")))
         p = Plan(table)
         plans.append(p)
         try:
             if counts[table] > 1:
                 where = ", ".join(dict.fromkeys(d.file for d in ddls if d.table == table))
-                raise LoadError(f"같은 테이블의 DDL 이 {counts[table]}개 있습니다 ({where}).")
+                raise LoadError(tr("같은 테이블의 DDL 이 {0}개 있습니다 ({1}).", counts[table], where))
             if table in by_name:
                 p.origin = by_name[table].file
                 p.spec = parse_ddl(by_name[table].sql, db)
                 p.converted += p.spec.notes
                 if p.spec.location:
-                    p.converted.append(f"DDL 의 LOCATION 은 쓰지 않습니다: {p.spec.location}")
+                    p.converted.append(tr("DDL 의 LOCATION 은 쓰지 않습니다: {0}", p.spec.location))
                 p.spec.db, p.spec.location = db, ""
             for e in sorted(entries, key=lambda x: x.name):
                 try:
@@ -203,7 +204,7 @@ def make_plans(cfg: Settings, ddls: list, assigned: list, opt: Options, on_step=
                 except files.FileError as err:
                     raise LoadError(f"{e.name}: {err}") from err
             if p.spec is None:
-                p.origin = "파일에서 추론"
+                p.origin = tr("파일에서 추론")
                 p.spec, notes = _infer_spec(db, table, p.parts, opt.null_tokens)
                 p.notes += notes
             if opt.location:
@@ -212,7 +213,7 @@ def make_plans(cfg: Settings, ddls: list, assigned: list, opt: Options, on_step=
             for e, src in p.parts:
                 p.notes += mapping_notes(e.name, p.spec.columns, src)
             if not p.parts:
-                p.notes.append("데이터 파일이 없어 빈 테이블만 만듭니다.")
+                p.notes.append(tr("데이터 파일이 없어 빈 테이블만 만듭니다."))
         except ERRORS as err:
             p.error = str(err)
     return plans
@@ -226,21 +227,20 @@ def mapping_notes(name: str, columns: list, src: files.Source) -> list:
     m = _mapping(columns, src)
     used = {i for i in m.values() if i is not None}
     if not used:
-        raise LoadError(f"{name}: 테이블과 이름이 맞는 컬럼이 없고 컬럼 수도 다릅니다 "
-                        f"(테이블 {len(columns)}개, 파일 {len(src.headers)}개).")
+        raise LoadError(tr("{0}: 테이블과 이름이 맞는 컬럼이 없고 컬럼 수도 다릅니다 (테이블 {1}개, 파일 {2}개).", name, len(columns), len(src.headers)))
     norm = normalize_names(src.headers)
     named = {c.name for c in columns} | {c.comment.strip().lower() for c in columns if c.comment}
     out = []
     if not named & {*norm, *(h.strip().lower() for h in src.headers)}:
-        out.append(f"{name}: 맞는 컬럼 이름이 없어 순서대로 연결합니다.")
+        out.append(tr("{0}: 맞는 컬럼 이름이 없어 순서대로 연결합니다.", name))
     if src.records:
-        out.append(f"{name}: '{'.'.join(src.records)}' 목록을 행으로 읽고 목록 밖의 값은 넣지 않습니다.")
+        out.append(tr("{0}: '{1}' 목록을 행으로 읽고 목록 밖의 값은 넣지 않습니다.", name, '.'.join(src.records)))
     empty = [k for k, v in m.items() if v is None]
     unused = [h for i, h in enumerate(src.headers) if i not in used]
     if empty:
-        out.append(f"{name}: NULL 로 채워지는 컬럼 {', '.join(empty)}")
+        out.append(tr("{0}: NULL 로 채워지는 컬럼 {1}", name, ', '.join(empty)))
     if unused:
-        out.append(f"{name}: 적재되지 않는 파일 컬럼 {', '.join(unused)}")
+        out.append(tr("{0}: 적재되지 않는 파일 컬럼 {1}", name, ', '.join(unused)))
     return out
 
 
@@ -290,14 +290,14 @@ def _run_one(cfg: Settings, p: Plan, opt: Options, stored: dict, on_step) -> Res
     with Impala(cfg) as imp:
         exists = imp.exists(p.spec.db, p.table)
         if exists and opt.exists == "skip":
-            return Result(p.table, "건너뜀", "같은 이름의 테이블이 이미 있습니다.")
+            return Result(p.table, "건너뜀", tr("같은 이름의 테이블이 이미 있습니다."))
         if not p.parts:
             if exists:
-                return Result(p.table, "건너뜀", "테이블이 이미 있고 넣을 데이터 파일이 없습니다.")
+                return Result(p.table, "건너뜀", tr("테이블이 이미 있고 넣을 데이터 파일이 없습니다."))
             sql = build_ddl(p.spec)
             imp.execute(sql)
             info = imp.describe(p.spec.db, p.table)
-            return Result(p.table, "완료", "빈 테이블 생성",
+            return Result(p.table, "완료", tr("빈 테이블 생성"),
                           LoadReport(f"{p.spec.db}.{p.table}", format_version=info.format_version, sql=[sql]))
         columns = imp.describe(p.spec.db, p.table).columns if exists else p.spec.columns
     if exists:                          # 이미 있는 테이블은 DDL 이 아니라 실제 구조에 맞춘다
@@ -308,8 +308,8 @@ def _run_one(cfg: Settings, p: Plan, opt: Options, stored: dict, on_step) -> Res
     rep = load(cfg, LoadRequest(
         src, name, opt.folder, p.spec, mapping, opt.exists if exists else "create", opt.on_conflict, opt.bad_values,
         opt.null_tokens, opt.timezone, opt.storage, extra, [stored[e.local] for e, _ in p.parts]), on_step)
-    return Result(p.table, "완료", {"append": "기존 테이블에 추가", "overwrite": "기존 데이터 교체"}[opt.exists]
-                  if exists else "새 테이블 생성", rep)
+    return Result(p.table, "완료", {"append": tr("기존 테이블에 추가"), "overwrite": tr("기존 데이터 교체")}[opt.exists]
+                  if exists else tr("새 테이블 생성"), rep)
 
 
 def run(cfg: Settings, entries: list, plans: list, opt: Options, on_step=lambda m: None,
@@ -317,22 +317,22 @@ def run(cfg: Settings, entries: list, plans: list, opt: Options, on_step=lambda 
     """원본 업로드가 실패하면 예외. 그 뒤로는 테이블마다 독립적으로 처리하고 결과를 모은다."""
     bad = [p.table for p in plans if p.error]
     if bad:
-        raise LoadError(f"오류가 있는 테이블을 먼저 고치거나 제외하세요: {', '.join(bad)}")
+        raise LoadError(tr("오류가 있는 테이블을 먼저 고치거나 제외하세요: {0}", ', '.join(bad)))
     db = check_db(cfg, opt.db)
     opt.folder = check_folder(cfg, opt.storage, opt.folder)
     # DB 를 먼저 확인해, 접속이나 이름 문제라면 파일을 올리기 전에 멈춘다
-    on_step(f"데이터베이스 확인 ({db})")
+    on_step(tr("데이터베이스 확인 ({0})", db))
     with Impala(cfg) as imp:
         if db not in [d.lower() for d in imp.databases()]:
             if not opt.create_db:
-                raise LoadError(f"데이터베이스가 없습니다: {db}")
+                raise LoadError(tr("데이터베이스가 없습니다: {0}", db))
             imp.execute(f"CREATE DATABASE IF NOT EXISTS `{db}`")
-    on_step(f"원본 파일 {sum(not e.remote for e in entries)}개 업로드 ({opt.folder})")
+    on_step(tr("원본 파일 {0}개 업로드 ({1})", sum(not e.remote for e in entries), opt.folder))
     stored = upload_all(get_store(cfg, opt.storage), entries, opt.folder, opt.on_conflict)
     out, stop = [], False
     for i, p in enumerate(plans):
         if stop:
-            r = Result(p.table, "미실행", "앞 테이블이 실패해 중단했습니다.")
+            r = Result(p.table, "미실행", tr("앞 테이블이 실패해 중단했습니다."))
         else:
             try:
                 r = _run_one(cfg, p, opt, stored, lambda m, t=p.table: on_step(f"{t}: {m}"))

@@ -10,6 +10,8 @@ import warnings
 import xml.etree.ElementTree as ET
 import zipfile
 
+from i18n import tr
+
 EXT = ["pdf", "docx", "pptx", "hwpx", "txt", "md"]
 MAX_PART = 200 << 20            # 압축을 푼 파일 하나의 상한 (압축 폭탄 방지)
 MAX_TOTAL = 600 << 20
@@ -77,9 +79,9 @@ class Zip:
         try:
             self.z = zipfile.ZipFile(path)
         except zipfile.BadZipFile as e:
-            raise DocError("파일이 손상되었거나 암호가 걸려 있습니다.") from e
+            raise DocError(tr("파일이 손상되었거나 암호가 걸려 있습니다.")) from e
         if sum(i.file_size for i in self.z.infolist()) > MAX_TOTAL:
-            raise DocError("압축을 풀었을 때 너무 큰 문서입니다.")
+            raise DocError(tr("압축을 풀었을 때 너무 큰 문서입니다."))
         self.names = set(self.z.namelist())
 
     def read(self, name) -> bytes:
@@ -88,16 +90,16 @@ class Zip:
         try:
             return self.z.read(name)
         except (RuntimeError, zipfile.BadZipFile) as e:
-            raise DocError("암호가 걸렸거나 손상된 문서입니다.") from e
+            raise DocError(tr("암호가 걸렸거나 손상된 문서입니다.")) from e
 
     def xml(self, name):
         raw = self.read(name)
         if b"<!DOCTYPE" in raw[:2000] or b"<!ENTITY" in raw[:4000]:
-            raise DocError("허용하지 않는 XML 선언이 있는 문서입니다.")
+            raise DocError(tr("허용하지 않는 XML 선언이 있는 문서입니다."))
         try:
             return ET.fromstring(raw) if raw else None
         except ET.ParseError as e:
-            raise DocError(f"문서 구조를 읽을 수 없습니다: {name}") from e
+            raise DocError(tr("문서 구조를 읽을 수 없습니다: {0}", name)) from e
 
     def rels(self, name) -> dict:
         x = self.xml(posixpath.join(posixpath.dirname(name), "_rels", posixpath.basename(name) + ".rels"))
@@ -141,7 +143,7 @@ def _docx(path, d):
     z = Zip(path)
     x = z.xml("word/document.xml")
     if x is None:
-        raise DocError("Word 문서가 아닙니다.")
+        raise DocError(tr("Word 문서가 아닙니다."))
     rel = z.rels("word/document.xml")
     d.pages = [(None, walk(x, lambda i: d.image(z.read(rel.get(i, "")), None)))]
 
@@ -150,7 +152,7 @@ def _pptx(path, d):
     z = Zip(path)
     x = z.xml("ppt/presentation.xml")
     if x is None:
-        raise DocError("PowerPoint 문서가 아닙니다.")
+        raise DocError(tr("PowerPoint 문서가 아닙니다."))
     rel = z.rels("ppt/presentation.xml")
     ids = [next((v for k, v in s.attrib.items() if k.endswith("}id")), "") for s in x.iter() if _tag(s) == "sldId"]
     for n, rid in enumerate(ids, 1):
@@ -171,7 +173,7 @@ def _hwpx(path, d):
             files[i.get("id")] = h if h in z.names else "Contents/" + h
     secs = sorted((n for n in z.names if re.fullmatch(r"Contents/section\d+\.xml", n)), key=lambda n: int(re.findall(r"\d+", n)[-1]))
     if not secs:
-        raise DocError("한글(HWPX) 문서가 아닙니다.")
+        raise DocError(tr("한글(HWPX) 문서가 아닙니다."))
     d.pages = [(None, "\n".join(walk(z.xml(n), lambda i: d.image(z.read(files.get(i, "")), None)) for n in secs))]
 
 
@@ -180,19 +182,19 @@ def _pdf(path, d):
     try:
         r = PdfReader(path)
         if r.is_encrypted and not r.decrypt(""):
-            raise DocError("암호가 걸린 PDF 입니다. 암호를 푼 뒤 올려 주세요.")
+            raise DocError(tr("암호가 걸린 PDF 입니다. 암호를 푼 뒤 올려 주세요."))
         pages = list(r.pages)
     except DocError:
         raise
     except Exception as e:      # noqa: BLE001  pypdf 는 손상된 파일에서 여러 예외를 낸다
-        raise DocError(f"PDF 를 읽을 수 없습니다 ({type(e).__name__}).") from e
+        raise DocError(tr("PDF 를 읽을 수 없습니다 ({0}).", type(e).__name__)) from e
     empty = 0
     for n, p in enumerate(pages, 1):
         try:
             text = p.extract_text() or ""
         except Exception:       # noqa: BLE001
             text = ""
-            d.notes.append(f"{n}쪽의 글을 읽지 못했습니다.")
+            d.notes.append(tr("{0}쪽의 글을 읽지 못했습니다.", n))
         empty += not text.strip()
         marks = ""
         try:
@@ -202,16 +204,16 @@ def _pdf(path, d):
                 except Exception:       # noqa: BLE001
                     d.skipped += 1
         except Exception:       # noqa: BLE001
-            d.notes.append(f"{n}쪽의 이미지를 읽지 못했습니다.")
+            d.notes.append(tr("{0}쪽의 이미지를 읽지 못했습니다.", n))
         d.pages.append((n, text + "\n" + marks))
     if pages and empty / len(pages) > .5:
-        d.notes.append(f"글자가 없는 쪽이 {empty}쪽입니다. 스캔한 문서라면 글로 검색되지 않습니다. '이미지 설명 만들기'를 켜면 LLM 이 그림을 읽어 검색에 넣습니다.")
+        d.notes.append(tr("글자가 없는 쪽이 {0}쪽입니다. 스캔한 문서라면 글로 검색되지 않습니다. '이미지 설명 만들기'를 켜면 LLM 이 그림을 읽어 검색에 넣습니다.", empty))
 
 
 def read(path: str, name: str) -> Doc:
     ext, d = name.rsplit(".", 1)[-1].lower(), Doc(name)
     if ext not in EXT:
-        raise DocError("한글 문서는 HWPX 로 저장해 올려 주세요." if ext == "hwp" else "지원하지 않는 형식입니다: " + ext)
+        raise DocError(tr("한글 문서는 HWPX 로 저장해 올려 주세요.") if ext == "hwp" else tr("지원하지 않는 형식입니다: ") + ext)
     if ext in ("txt", "md"):
         with open(path, "rb") as f:
             raw = f.read(MAX_PART)
@@ -222,7 +224,7 @@ def read(path: str, name: str) -> Doc:
             except UnicodeDecodeError:
                 continue
         else:
-            raise DocError("글자 인코딩을 알 수 없습니다. UTF-8 로 저장해 주세요.")
+            raise DocError(tr("글자 인코딩을 알 수 없습니다. UTF-8 로 저장해 주세요."))
     else:
         {"pdf": _pdf, "docx": _docx, "pptx": _pptx, "hwpx": _hwpx}[ext](path, d)
     logo = {i for i, m in d.images.items() if m["uses"] >= 4 and m["uses"] >= len(d.pages) * .4}      # 쪽마다 반복되는 로고
@@ -230,7 +232,7 @@ def read(path: str, name: str) -> Doc:
         del d.images[i]
     d.skipped += len(logo)
     if not d.images and not any(MARK.sub("", t).strip() for _, t in d.pages):
-        raise DocError("문서에서 글이나 이미지를 찾지 못했습니다.")
+        raise DocError(tr("문서에서 글이나 이미지를 찾지 못했습니다."))
     return d
 
 
@@ -284,11 +286,11 @@ def chunks(d: Doc, size: int = 500, overlap: int = 80) -> list:
     for c in out:                       # 그림뿐인 조각도 찾을 수 있게 설명이나 자리를 글로 넣는다
         extra = [d.images[i]["caption"] for i in c["images"] if d.images[i]["caption"]]
         if extra and not (pdf_like(d) and c["text"]):
-            c["text"] = (c["text"] + "\n[이미지 설명] " + " / ".join(extra)).strip()
+            c["text"] = (c["text"] + tr("\n[이미지 설명] ") + " / ".join(extra)).strip()
         elif not c["text"]:
-            c["text"] = f"{d.name} {str(c['page']) + '쪽 ' if c['page'] else ''}이미지"
+            c["text"] = tr("{0} {1}이미지", d.name, tr("{0}쪽 ", c['page']) if c['page'] else '')
     if pdf_like(d):                     # 설명이 있는 그림은 본문과 섞지 않고 따로 찾을 수 있는 조각으로 둔다
-        out += [{"page": m["page"], "text": f"[이미지 설명] {m['caption']}", "images": [i]} for i, m in d.images.items() if m["caption"]]
+        out += [{"page": m["page"], "text": tr("[이미지 설명] {0}", m['caption']), "images": [i]} for i, m in d.images.items() if m["caption"]]
     return out
 
 

@@ -6,6 +6,7 @@ from dataclasses import dataclass, field
 
 from config import Settings
 from ddl import Column, DdlError, map_type
+from i18n import tr
 
 
 class ImpalaError(RuntimeError):
@@ -24,14 +25,14 @@ def connect(cfg: Settings):
         try:
             import cml.data_v1 as cmldata
         except ImportError as e:
-            raise ImpalaError("cml 라이브러리가 없습니다. CAI Runtime 안에서 실행하거나 IMPALA_HOST 를 쓰세요.") from e
+            raise ImpalaError(tr("cml 라이브러리가 없습니다. CAI Runtime 안에서 실행하거나 IMPALA_HOST 를 쓰세요.")) from e
         kw = {}
         if cfg.impala_password:
             kw = {"USERNAME": cfg.impala_user, "PASSWORD": cfg.impala_password}
         return cmldata.get_connection(cfg.impala_connection, kw) if kw \
             else cmldata.get_connection(cfg.impala_connection)
     if not cfg.impala_host:
-        raise ImpalaError("IMPALA_CONNECTION_NAME 또는 IMPALA_HOST 를 설정하세요.")
+        raise ImpalaError(tr("IMPALA_CONNECTION_NAME 또는 IMPALA_HOST 를 설정하세요."))
     from impala.dbapi import connect as impyla_connect
     kw = dict(host=cfg.impala_host, port=cfg.impala_port, auth_mechanism=cfg.impala_auth,
               use_ssl=cfg.impala_ssl, kerberos_service_name=cfg.impala_krb_service)
@@ -58,7 +59,7 @@ class Impala:
         except ImpalaError:
             raise
         except Exception as e:  # thrift/sasl/kerberos 등 예외 종류가 제각각이다
-            raise ImpalaError(f"Impala 접속 실패: {e}") from e
+            raise ImpalaError(tr("Impala 접속 실패: {0}", e)) from e
         return self
 
     def __exit__(self, *_):
@@ -102,7 +103,7 @@ class Impala:
             try:
                 cols.append(Column(r[0], map_type(r[1])[0], (r[2] or "") if len(r) > 2 else ""))
             except DdlError as e:
-                raise ImpalaError(f"컬럼 '{r[0]}': {e}") from e
+                raise ImpalaError(tr("컬럼 '{0}': {1}", r[0], e)) from e
         iceberg, version = False, ""
         for r in self.query(f"DESCRIBE FORMATTED `{db}`.`{table}`"):
             cells = [str(c).strip() for c in r if c is not None and str(c).strip()]

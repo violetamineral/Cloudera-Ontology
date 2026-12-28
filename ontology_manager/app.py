@@ -28,6 +28,7 @@ from config import Settings
 from ddl import Column, TableSpec, _partition, build_ddl, check_ident, normalize_names, parse_ddl
 from governance import Atlas, GovError, Ranger
 from hdfs import check_folder, get_store
+from i18n import lang, pick, set_lang, tr, tr_values
 from impala_client import Impala
 from services import LoadError, LoadRequest, check_db, load
 
@@ -51,7 +52,7 @@ log = logging.getLogger("om")
 def user() -> str:
     u = (request.headers.get("Remote-User") or os.environ.get("LOCAL_DEV_USER") or "").split("@")[0].strip()
     if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}", u):
-        abort(401, "로그인 사용자 정보가 없습니다. Cloudera AI 의 앱 주소로 접속하세요.")
+        abort(401, tr("로그인 사용자 정보가 없습니다. Cloudera AI 의 앱 주소로 접속하세요."))
     return u
 
 
@@ -65,14 +66,15 @@ def is_admin(u: str, strict: bool = False) -> bool:
 
 def need_admin() -> None:
     if not is_admin(user()):
-        abort(403, "이 작업은 앱 관리자만 할 수 있습니다.")
+        abort(403, tr("이 작업은 앱 관리자만 할 수 있습니다."))
 
 
 @app.before_request
 def guard():
+    set_lang(pick(request.headers.get("X-OM-Lang", ""), request.headers.get("Accept-Language", "")))
     # 다른 사이트에서 보낸 요청(CSRF)을 막는다: 이 헤더는 같은 사이트의 스크립트만 붙일 수 있다
     if request.method != "GET" and request.headers.get("X-OM") != "1":
-        abort(403, "잘못된 요청입니다.")
+        abort(403, tr("잘못된 요청입니다."))
 
 
 @app.after_request
@@ -89,12 +91,12 @@ def on_error(e):
     if isinstance(e, ERRORS):
         return jsonify(error=str(e), samples=getattr(e, "samples", [])), 400
     log.exception("unhandled")
-    return jsonify(error=f"처리 중 오류가 났습니다 ({type(e).__name__}). 앱 로그를 확인하세요."), 500
+    return jsonify(error=tr("처리 중 오류가 났습니다 ({0}). 앱 로그를 확인하세요.", type(e).__name__)), 500
 
 
 def body() -> dict:
     d = request.get_json(silent=True)
-    return d if isinstance(d, dict) else abort(400, "요청 형식이 올바르지 않습니다.")
+    return d if isinstance(d, dict) else abort(400, tr("요청 형식이 올바르지 않습니다."))
 
 
 def conf() -> dict:
@@ -121,8 +123,8 @@ def login(u: str) -> dict | None:
 def cred(u: str) -> dict:
     c = login(u)
     if not c:
-        raise GovError("Atlas·Ranger 를 앱 배포자의 Kerberos 권한으로 쓰고 있어 앱 관리자(ADMIN_USERS)만 사용할 수 있습니다."
-                       if conf()["gov"]["auth"] == "kerberos" else "Atlas·Ranger 로그인이 필요합니다. 오른쪽 위의 로그인 단추를 누르세요.")
+        raise GovError(tr("Atlas·Ranger 를 앱 배포자의 Kerberos 권한으로 쓰고 있어 앱 관리자(ADMIN_USERS)만 사용할 수 있습니다.")
+                       if conf()["gov"]["auth"] == "kerberos" else tr("Atlas·Ranger 로그인이 필요합니다. 오른쪽 위의 로그인 단추를 누르세요."))
     return c
 
 
@@ -139,7 +141,7 @@ def ranger(u: str) -> Ranger:
 def start(u: str, fn):
     """오래 걸리는 일은 스레드로 돌리고 화면이 /api/jobs 로 진행 상황을 묻는다."""
     now, jid = time.time(), uuid.uuid4().hex
-    job = {"user": u, "at": now, "done": False, "step": "시작", "log": [], "result": None, "error": None, "samples": []}
+    job = {"user": u, "at": now, "done": False, "step": tr("시작"), "log": [], "result": None, "error": None, "samples": []}
     with LOCK:
         for k in [k for k, v in JOBS.items() if v["done"] and now - v["at"] > 7200]:
             JOBS.pop(k)
@@ -149,14 +151,17 @@ def start(u: str, fn):
         job["step"] = m
         job["log"] = [*job["log"], m][-300:]
 
+    speak = lang()                          # 스레드는 요청의 언어를 물려받지 않는다
+
     def main():
+        set_lang(speak)
         try:
             job["result"] = fn(step)
         except ERRORS as e:
             job.update(error=str(e), samples=getattr(e, "samples", []))
         except Exception as e:          # noqa: BLE001  스레드 예외를 화면에 알린다
             log.exception("job")
-            job["error"] = f"처리 중 오류가 났습니다 ({type(e).__name__}). 앱 로그를 확인하세요."
+            job["error"] = tr("처리 중 오류가 났습니다 ({0}). 앱 로그를 확인하세요.", type(e).__name__)
         job["done"] = True
     threading.Thread(target=main, daemon=True).start()
     return jsonify(job=jid)
@@ -166,14 +171,14 @@ def start(u: str, fn):
 def job_status(jid):
     j = JOBS.get(jid)
     if not j or j["user"] != user():
-        abort(404, "작업을 찾을 수 없습니다. 앱이 재시작되었을 수 있습니다.")
+        abort(404, tr("작업을 찾을 수 없습니다. 앱이 재시작되었을 수 있습니다."))
     return jsonify({k: j[k] for k in ("done", "step", "log", "result", "error", "samples")})
 
 
 # ---------------------------------------------------------------- 작업(적재 → 온톨로지 → 권한을 잇는 단위)
 def work_path(wid: str) -> str:
     if not re.fullmatch(r"[0-9a-f]{12}", wid or ""):
-        abort(404, "작업을 찾을 수 없습니다.")
+        abort(404, tr("작업을 찾을 수 없습니다."))
     return os.path.join(DATA, "works", f"{wid}.json")
 
 
@@ -182,9 +187,9 @@ def get_work(wid: str, u: str) -> dict:
         with open(work_path(wid), encoding="utf-8") as f:
             w = json.load(f)
     except (OSError, ValueError):
-        abort(404, "작업을 찾을 수 없습니다.")
+        abort(404, tr("작업을 찾을 수 없습니다."))
     if w["owner"] != u:
-        abort(404, "작업을 찾을 수 없습니다.")
+        abort(404, tr("작업을 찾을 수 없습니다."))
     if "docs" not in w:                     # 문서를 하나만 두던 예전 형식
         old = w.pop("doc", None)
         w["docs"] = [old] if old else []
@@ -221,7 +226,7 @@ def works():
 @app.post("/api/works")
 def new_work():
     u = user()
-    name = str(body().get("name") or "").strip()[:80] or f"작업 {time.strftime('%m-%d %H:%M')}"
+    name = str(body().get("name") or "").strip()[:80] or tr("작업 {0}", time.strftime('%m-%d %H:%M'))
     w = {"id": uuid.uuid4().hex[:12], "name": name, "owner": u, "updated": time.time(), "tables": [],
          "docs": [], "plan": None, "applied": [], "policies": []}
     store.save(w, work_path(w["id"]))
@@ -245,7 +250,7 @@ def set_tables(wid):
     names = []
     for t in body().get("tables") or []:
         db, _, table = str(t).partition(".")
-        names.append(f"{check_ident(db, '데이터베이스')}.{check_ident(table, '테이블')}")
+        names.append(f"{check_ident(db, tr('데이터베이스'))}.{check_ident(table, tr('테이블'))}")
     return jsonify(update_work(wid, user(), lambda w: w.update(tables=list(dict.fromkeys(names)))))
 
 
@@ -259,7 +264,7 @@ def stage(sid: str, u: str, create: bool = False) -> dict:
             STAGES[sid] = {"id": sid, "user": u, "dir": tempfile.TemporaryDirectory(prefix="om_"), "files": {}, "plan": None}
         s = STAGES.get(sid)
         if not s or s["user"] != u:
-            abort(404, "올린 파일을 찾을 수 없습니다. 파일을 다시 올려 주세요.")
+            abort(404, tr("올린 파일을 찾을 수 없습니다. 파일을 다시 올려 주세요."))
         s["at"] = time.time()
         return s
 
@@ -319,13 +324,13 @@ def folder_fetch():
     folder = check_folder(c, d.get("storage"), d.get("folder") or "")
     names = [str(n) for n in d.get("names") or []]
     if any("/" in n or re.search(r"[*?\[\]{}\\]", n) for n in names):
-        raise LoadError("파일 이름에 쓸 수 없는 문자가 있습니다.")
+        raise LoadError(tr("파일 이름에 쓸 수 없는 문자가 있습니다."))
     s = stage(d.get("stage") or "", u, create=True)
 
     def go(step):
         st = get_store(c, d["storage"])
         for i, n in enumerate(names, 1):
-            step(f"{n} 내려받는 중 ({i}/{len(names)})")
+            step(tr("{0} 내려받는 중 ({1}/{2})", n, i, len(names)))
             fid = uuid.uuid4().hex[:10]
             path = os.path.join(s["dir"].name, fid)
             st.get(f"{folder}/{n}", path)
@@ -377,7 +382,7 @@ def bulk_plan():
     ddls = [i for e in s["files"].values() if e.is_ddl for i in bulk.split_ddl(bulk.read_sql(e.local), e.name)[0]]
     picked = [(s["files"][a["id"]], a.get("table")) for a in d.get("assigned") or [] if a.get("id") in s["files"]]
     if not ddls and not picked:
-        raise LoadError("적재할 파일이 없습니다.")
+        raise LoadError(tr("적재할 파일이 없습니다."))
 
     def go(step):
         plans = bulk.make_plans(c, ddls, picked, opt, step)
@@ -406,7 +411,7 @@ def bulk_run():
     with LOCK:
         p, s["plan"] = s["plan"], None          # 같은 점검 결과를 두 번 실행하지 않는다
     if not p or p["id"] != d.get("plan"):
-        raise LoadError("점검 결과가 바뀌었습니다. 다시 점검하세요.")
+        raise LoadError(tr("점검 결과가 바뀌었습니다. 다시 점검하세요."))
 
     def go(step):
         res = bulk.run(p["cfg"], p["entries"], p["plans"], p["opt"], step, lambda i, r: step(f"{r.table}: {r.status}"))
@@ -422,7 +427,7 @@ def bulk_run():
 def single_source(s: dict, d: dict):
     e = s["files"].get(d.get("id"))
     if not e or e.is_ddl:
-        raise LoadError("데이터 파일을 고르세요.")
+        raise LoadError(tr("데이터 파일을 고르세요."))
     return e, files.open_source(e.local, e.name, d.get("delimiter") or "", d.get("encoding") or "",
                                 d.get("has_header") is not False, d.get("sheet") or "")
 
@@ -433,7 +438,7 @@ def single_profile():
     s = stage(d.get("stage"), u)
 
     def go(step):
-        step("파일을 읽고 타입을 확인하는 중")
+        step(tr("파일을 읽고 타입을 확인하는 중"))
         e, src = single_source(s, d)
         p = files.profile(src, nulls(d), 20)
         norm = normalize_names(src.headers)
@@ -459,11 +464,11 @@ def single_run():
         spec.db, spec.location, mode = db, "", "create"
     elif how == "new":
         cols = [(i, x) for i, x in enumerate(d.get("columns") or []) if x.get("use")]
-        spec = TableSpec(db, check_ident(table, "테이블"), [Column(str(x["name"]), str(x["type"]), str(x.get("comment") or "")) for _, x in cols],
+        spec = TableSpec(db, check_ident(table, tr("테이블")), [Column(str(x["name"]), str(x["type"]), str(x.get("comment") or "")) for _, x in cols],
                          [_partition(p) for p in re.split(r",(?![^(]*\))", str(d.get("partitions") or "")) if p.strip()])
         mode = "create"
     else:
-        spec, mode = TableSpec(db, check_ident(table, "테이블"), []), "overwrite" if how == "overwrite" else "append"
+        spec, mode = TableSpec(db, check_ident(table, tr("테이블")), []), "overwrite" if how == "overwrite" else "append"
     if mode == "create":
         ddl = build_ddl(spec)
         if d.get("preview"):
@@ -474,7 +479,7 @@ def single_run():
         if mode != "create":
             with Impala(c) as imp:
                 if not imp.exists(db, spec.table):
-                    raise LoadError(f"{db}.{spec.table} 테이블이 없습니다.")
+                    raise LoadError(tr("{0}.{1} 테이블이 없습니다.", db, spec.table))
                 columns = imp.describe(db, spec.table).columns
         notes = [] if how == "new" else bulk.mapping_notes(e.name, columns, src)
         mapping = {str(x["name"]).strip().lower(): i for i, x in cols} if how == "new" else bulk._mapping(columns, src)
@@ -507,9 +512,9 @@ def table_info(c: Settings, names: list, step=lambda m: None) -> list:
     out = []
     with Impala(c) as imp:
         for n in names:
-            step(f"{n} 구조 읽는 중")
+            step(tr("{0} 구조 읽는 중", n))
             db, table = n.split(".", 1)
-            rows = imp.query(f"DESCRIBE `{check_db(c, db)}`.`{check_ident(table, '테이블')}`")
+            rows = imp.query(f"DESCRIBE `{check_db(c, db)}`.`{check_ident(table, tr('테이블'))}`")
             out.append({"db": db, "table": table, "columns": [
                 {"name": r[0].lower(), "type": r[1], "comment": (r[2] or "") if len(r) > 2 else ""} for r in rows]})
     return out
@@ -528,9 +533,9 @@ def set_doc(wid):
             text = ontology.read_doc(path, name)
             raw = ontology.read_sheets(path) if name.lower().endswith(".xlsx") else {}
     else:
-        text, name, raw = str(body().get("text") or "").strip(), "직접 입력", {}
+        text, name, raw = str(body().get("text") or "").strip(), tr("직접 입력"), {}
         if not text:
-            raise ontology.OntologyError("업무지시서 내용을 입력하세요.")
+            raise ontology.OntologyError(tr("업무지시서 내용을 입력하세요."))
     doc = {"name": name, "text": text[:400_000], "raw": raw}
     return jsonify(update_work(wid, u, lambda w: w.update(docs=[*[d for d in w["docs"] if d["name"] != name], doc][-20:], plan=None)))
 
@@ -546,14 +551,14 @@ def propose(wid):
     u, d = user(), body()
     w, c, s = get_work(wid, u), cfg(d.get("conn") or ""), conf()
     if not w["docs"]:
-        raise ontology.OntologyError("업무지시서를 먼저 올리세요.")
+        raise ontology.OntologyError(tr("업무지시서를 먼저 올리세요."))
     a = atlas(u)
 
     def go(step):
         info = table_info(c, w["tables"], step)
-        step("Atlas 의 기존 분류 읽는 중")
+        step(tr("Atlas 의 기존 분류 읽는 중"))
         known = a.classifications()
-        step("업무지시서와 테이블을 매핑하는 중")
+        step(tr("업무지시서와 테이블을 매핑하는 중"))
         p = ontology.propose(s["llm"], s["gov"]["ca_bundle"], w["docs"], info, known, SECRETS)
         p.update(known=sorted(k["name"] for k in known), schema=info)
         update_work(wid, u, lambda x: x.update(plan=p))
@@ -566,7 +571,7 @@ def apply(wid):
     u, d = user(), body()
     w = get_work(wid, u)
     if not w["plan"]:
-        raise ontology.OntologyError("매핑 제안을 먼저 만드세요.")
+        raise ontology.OntologyError(tr("매핑 제안을 먼저 만드세요."))
     cols = {f"{t['db']}.{t['table']}": {c["name"] for c in t["columns"]} for t in w["plan"]["schema"]}
     p = copy.deepcopy(w["plan"])
     for k in ("classifications", "tags", "terms", "relations"):          # 화면에서 고친 내용
@@ -574,11 +579,11 @@ def apply(wid):
             p[k] = d[k]
     for t in p["tags"]:
         if t["table"] not in cols or (t["column"] and t["column"] not in cols[t["table"]]):
-            raise ontology.OntologyError(f"없는 테이블이나 컬럼입니다: {t['table']}.{t['column']}")
+            raise ontology.OntologyError(tr("없는 테이블이나 컬럼입니다: {0}.{1}", t['table'], t['column']))
     for r in p.get("relations") or []:
         for t, c in ((r["from_table"], r["from_column"]), (r["to_table"], r["to_column"])):
             if c not in cols.get(t, ()):
-                raise ontology.OntologyError(f"없는 테이블이나 컬럼입니다: {t}.{c}")
+                raise ontology.OntologyError(tr("없는 테이블이나 컬럼입니다: {0}.{1}", t, c))
     a, g = atlas(u), conf()["gov"]
 
     def go(step):
@@ -608,8 +613,8 @@ def onto_status(wid):
 def ranger_view():
     u = user()
     r = ranger(u)
-    return jsonify(policies=[gov.brief(p) for p in r.policies()], principals=r.principals(), masks=gov.MASKS,
-                   kinds=gov.KINDS, service=r.service, tags=sorted(c["name"] for c in atlas(u).classifications()))
+    return jsonify(policies=[gov.brief(p) for p in r.policies()], principals=r.principals(), masks=tr_values(gov.MASKS),
+                   kinds=tr_values(gov.KINDS), service=r.service, tags=sorted(c["name"] for c in atlas(u).classifications()))
 
 
 def policy_plan(r: Ranger, rules) -> tuple:
@@ -630,7 +635,7 @@ def ranger_apply():
     r = ranger(u)
     plans, sig = policy_plan(r, d.get("rules"))
     if sig != d.get("sig"):
-        raise GovError("미리 본 뒤에 Ranger 정책이 바뀌었습니다. 다시 확인하세요.")
+        raise GovError(tr("미리 본 뒤에 Ranger 정책이 바뀌었습니다. 다시 확인하세요."))
     out = []
     for a, p in plans:
         row = {**gov.brief(p), "status": "이미 있음", "message": ""}
@@ -679,7 +684,7 @@ def graph_policies():
     d, r = body(), ranger(user())
     name = str(d.get("table") or "").lower()
     if "." not in name:
-        abort(400, "테이블 이름이 올바르지 않습니다.")
+        abort(400, tr("테이블 이름이 올바르지 않습니다."))
     tags = {str(k): [str(x) for x in v] for k, v in (d.get("tags") or {}).items()}
     return jsonify(graph.policies_for(name, tags, r.hive_policies(), r.policies(), gov.describe))
 
@@ -687,7 +692,7 @@ def graph_policies():
 def ends(d: dict) -> list:
     v = [str(d.get(k) or "").strip().lower() for k in ("from", "from_column", "to", "to_column")]
     if not all(v) or "." not in v[0] or "." not in v[2]:
-        raise GovError("연결할 두 컬럼을 모두 고르세요.")
+        raise GovError(tr("연결할 두 컬럼을 모두 고르세요."))
     return v
 
 
@@ -702,7 +707,7 @@ def relation_remove():
     """이 앱의 관계 태그만 뗀다. 다른 이름의 분류는 건드리지 않는다."""
     d, tag = body(), conf()["gov"]["relation_tag"]
     if d.get("tag") != tag:
-        raise GovError(f"관계 태그 {tag} 로 등록한 관계만 여기서 해제할 수 있습니다.")
+        raise GovError(tr("관계 태그 {0} 로 등록한 관계만 여기서 해제할 수 있습니다.", tag))
     atlas(user()).untag(tag, str(d.get("guid") or ""))
     return jsonify(ok=True)
 
@@ -725,7 +730,7 @@ def login_set():
     d, u = body(), user()
     kind = conf()["gov"]["auth"]
     if kind == "kerberos":
-        raise GovError("Kerberos 방식은 따로 로그인하지 않습니다.")
+        raise GovError(tr("Kerberos 방식은 따로 로그인하지 않습니다."))
     if kind == "basic":
         name = str(d.get("user") or u).strip()
         c = {"kind": "basic", "user": name, "name": name, "password": str(d.get("password") or ""), "exp": time.time() + 8 * 3600}
@@ -739,9 +744,9 @@ def login_set():
         got = {"token": re.sub(r"\s+", "", str(d.get("token") or "")), "passcode": str(d.get("passcode") or "").strip()}
     c = gov.jwt_claims(got["token"])
     if not c:
-        raise GovError("Knox 토큰 형식이 아닙니다.")
+        raise GovError(tr("Knox 토큰 형식이 아닙니다."))
     if str(c.get("sub", "")).split("@")[0].lower() != u.lower():
-        raise GovError(f"토큰의 사용자({c.get('sub')})가 로그인 사용자({u})와 다릅니다.")
+        raise GovError(tr("토큰의 사용자({0})가 로그인 사용자({1})와 다릅니다.", c.get('sub'), u))
     CREDS[u] = {**got, "kind": "knox", "name": c.get("sub"), "exp": c.get("exp")}
     return jsonify(name=c.get("sub"))
 
@@ -763,7 +768,7 @@ def known_connections() -> list:
 @app.get("/api/settings")
 def settings_get():
     c = cfg()
-    return jsonify(settings=conf(), auths=gov.AUTH, llm_auths=ontology.LLM_AUTH, llm_status=llm_status(), docs_status=docs_api.status(), available=known_connections(), limits={"HDFS": c.allowed_hdfs, "Ozone": c.allowed_ozone, "DB": c.allowed_dbs},
+    return jsonify(settings=conf(), auths=tr_values(gov.AUTH), llm_auths=tr_values(ontology.LLM_AUTH), llm_status=llm_status(), docs_status=docs_api.status(), available=known_connections(), limits={"HDFS": c.allowed_hdfs, "Ozone": c.allowed_ozone, "DB": c.allowed_dbs},
                    editable=is_admin(user()) and os.environ.get("LOCK_SETTINGS") != "1")
 
 
@@ -771,7 +776,7 @@ def settings_get():
 def settings_set():
     need_admin()
     if os.environ.get("LOCK_SETTINGS") == "1":
-        abort(403, "설정 변경이 잠겨 있습니다.")
+        abort(403, tr("설정 변경이 잠겨 있습니다."))
     d = body()
     with LOCK:
         cur = conf()
@@ -792,17 +797,17 @@ def settings_set():
             if g[k] != before[k]:
                 g[k] = gov.clean_url(g[k], suffix)
         if g["auth"] not in gov.AUTH:
-            raise store.SettingsError("인증 방식이 올바르지 않습니다.")
+            raise store.SettingsError(tr("인증 방식이 올바르지 않습니다."))
         if not ontology.TAG_NAME.match(g["relation_tag"]):
-            raise store.SettingsError("관계 태그 이름은 영문으로 시작하고 영문, 숫자, 밑줄만 쓸 수 있습니다.")
+            raise store.SettingsError(tr("관계 태그 이름은 영문으로 시작하고 영문, 숫자, 밑줄만 쓸 수 있습니다."))
         for k in ("atlas_url", "ranger_url", "knox_url"):
             if cur["gov"][k] != before[k] and cur["gov"][k] and not cur["gov"][k].startswith("https://"):
-                raise store.SettingsError("Atlas, Ranger, Knox 주소는 https:// 로 시작해야 합니다. 로그인 토큰이 암호화 없이 나가지 않게 하기 위해서입니다.")
+                raise store.SettingsError(tr("Atlas, Ranger, Knox 주소는 https:// 로 시작해야 합니다. 로그인 토큰이 암호화 없이 나가지 않게 하기 위해서입니다."))
         cur["llm"]["cdp_url"] = gov.clean_url(cur["llm"]["cdp_url"])
         if cur["llm"]["auth"] not in ontology.LLM_AUTH:
-            raise store.SettingsError("LLM 인증 방식이 올바르지 않습니다.")
+            raise store.SettingsError(tr("LLM 인증 방식이 올바르지 않습니다."))
         if cur["llm"]["cdp_url"] != llm["cdp_url"] and cur["llm"]["cdp_url"] and not cur["llm"]["cdp_url"].startswith("https://"):
-            raise store.SettingsError("CDP 콘솔 주소는 https:// 로 시작해야 합니다.")
+            raise store.SettingsError(tr("CDP 콘솔 주소는 https:// 로 시작해야 합니다."))
         if cur["llm"]["base_url"] != llm["base_url"]:
             SECRETS.pop("llm:token", None)  # 토큰은 입력할 때의 주소로만 보낸다
         if any(g[k] != before[k] for k in ("atlas_url", "ranger_url", "knox_url", "auth", "ca_bundle")):
@@ -818,11 +823,11 @@ def secret_set():
     d = body()
     key, value = str(d.get("key") or ""), str(d.get("value") or "").strip()
     if not (key.startswith("impala:") or key in ("llm:token", "llm:cdp_id", "llm:cdp_key", *docs_api.SECRET_KEYS)):
-        abort(400, "알 수 없는 항목입니다.")
+        abort(400, tr("알 수 없는 항목입니다."))
     if key in ("llm:token", "docs:token", "docs:embed_token"):
         value = re.sub(r"\s+|^Bearer\s+", "", value, flags=re.I)
         if value and gov.jwt_claims(value).get("exp", time.time() + 1) < time.time():
-            raise ontology.OntologyError("이미 만료된 토큰입니다. 새로 발급받은 토큰을 넣으세요.")
+            raise ontology.OntologyError(tr("이미 만료된 토큰입니다. 새로 발급받은 토큰을 넣으세요."))
     SECRETS[key] = value
     return jsonify(ok=True)
 
@@ -830,7 +835,7 @@ def secret_set():
 def llm_status() -> dict:
     """비밀값 대신 어디서 온 값인지와 만료 시각만 알려 준다."""
     def where(key, env):
-        return "입력함" if SECRETS.get(key) else "환경변수" if os.environ.get(env) else ""
+        return tr("입력함") if SECRETS.get(key) else tr("환경변수") if os.environ.get(env) else ""
     return {"token": where("llm:token", "LLM_API_KEY"), "exp": gov.jwt_claims(SECRETS.get("llm:token") or os.environ.get("LLM_API_KEY", "")).get("exp"),
             "cdp_id": where("llm:cdp_id", "CDP_ACCESS_KEY_ID"), "cdp_key": where("llm:cdp_key", "CDP_PRIVATE_KEY")}
 
@@ -845,16 +850,16 @@ def test():
     elif what in ("hdfs", "ozone"):
         get_store(c, what).listdir("/")
     elif what == "atlas":
-        return jsonify(message=f"분류 {len(atlas(u).classifications())}개")
+        return jsonify(message=tr("분류 {0}개", len(atlas(u).classifications())))
     elif what == "ranger":
-        return jsonify(message=f"태그 정책 {len(ranger(u).policies())}개")
+        return jsonify(message=tr("태그 정책 {0}개", len(ranger(u).policies())))
     elif what == "llm":
         s = conf()
         ontology.ask_llm(s["llm"], s["gov"]["ca_bundle"], [{"role": "user", "content": "OK 라고만 답하세요."}], 200, SECRETS)
     elif what in ("docs", "embed"):
         return jsonify(message=docs_api.test(what))
     else:
-        abort(400, "알 수 없는 테스트입니다.")
+        abort(400, tr("알 수 없는 테스트입니다."))
     return jsonify(message="")
 
 
@@ -879,7 +884,7 @@ def brand_logo():
         for folder in (HERE, os.path.dirname(HERE)):
             if os.path.isfile(os.path.join(folder, n)):
                 return send_from_directory(folder, n)
-    abort(404, "로고 파일이 없습니다.")
+    abort(404, tr("로고 파일이 없습니다."))
 
 
 if __name__ == "__main__":
