@@ -84,14 +84,14 @@ function grip(cls, k, dir) {                  // 끌거나 ←→ 키로 너비�
   return g;
 }
 function setLang(l) {                          // 문구는 화면을 열 때 정해지므로 다시 연다. 보던 작업과 화면은 그대로 이어진다
-  if (l === LANG) return;
-  store('omLang', l); try { sessionStorage.setItem('omBack', JSON.stringify({ work: S.work && S.work.id, conn: S.conn, menu: S.menu, tab: S.tab, adv: S.adv, scope: G.scope })); } catch { /* 첫 화면으로 열린다 */ }
-  const u = new URL(location.href); u.searchParams.delete('lang'); if (store('omLang') !== l) u.searchParams.set('lang', l);
+  if (l === LANG_PICK) return;
+  store('om_lang', l === 'auto' ? null : l); try { sessionStorage.setItem('omBack', JSON.stringify({ work: S.work && S.work.id, conn: S.conn, menu: S.menu, tab: S.tab, adv: S.adv, scope: G.scope })); } catch { /* 첫 화면으로 열린다 */ }
+  const u = new URL(location.href); u.searchParams.delete('lang'); if (l !== 'auto' && store('om_lang') !== l) u.searchParams.set('lang', l);
   if (u.href === location.href) location.reload(); else location.replace(u.href);
 }
 function viewTools() {
   const icon = d => { const s = document.createElementNS('http://www.w3.org/2000/svg', 'svg'), p = document.createElementNS('http://www.w3.org/2000/svg', 'path'); for (const [k, v] of Object.entries({ viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', 'stroke-width': 2, 'stroke-linecap': 'round', 'stroke-linejoin': 'round', 'aria-hidden': 'true' })) s.setAttribute(k, v); p.setAttribute('d', d); s.append(p); return s; };
-  const langs = h('div', { class: 'vlang' }, h('span', { id: 'vlang' }, T('화면 언어')), h('div', { class: 'seg', role: 'group', 'aria-labelledby': 'vlang' }, Object.entries({ ko: '한국어', en: 'English' }).map(([k, t]) => h('button', { type: 'button', lang: k, 'aria-pressed': String(k === LANG), onclick: () => setLang(k) }, t))), h('small', {}, T('바꾸면 화면을 다시 엽니다. 저장하지 않은 입력은 지워집니다.')));
+  const langs = h('div', { class: 'vlang' }, h('span', { id: 'vlang' }, T('화면 언어')), h('div', { class: 'seg', role: 'group', 'aria-labelledby': 'vlang' }, Object.entries({ auto: T('브라우저'), ko: '한국어', en: 'English' }).map(([k, t]) => h('button', { type: 'button', lang: k === 'auto' ? null : k, 'aria-pressed': String(k === LANG_PICK), onclick: () => setLang(k) }, t))), h('small', {}, T("'브라우저' 는 브라우저 언어를 따릅니다. 바꾸면 화면을 다시 열고, 저장하지 않은 입력은 지워집니다.")));
   const menu = h('div', { class: 'vmenu', hidden: true }, langs, Object.entries(VIEW).map(([k, [t, , lo, hi, u]]) => h('label', {}, t, h('b', {}, viewVal(k) + u.replace('vh', '%')), h('input', { type: 'range', min: lo, max: hi, step: u === 'px' ? 10 : 1, 'data-k': k, value: viewVal(k), oninput: e => setView(k, Number(e.target.value)) }))),
     h('button', { type: 'button', class: 'reset', onclick: () => Object.keys(VIEW).forEach(k => setView(k, null)) }, T('기본값으로')));
   const gear = h('button', { type: 'button', class: 'ico', title: T('화면 설정'), 'aria-label': T('화면 설정'), 'aria-expanded': 'false', onclick: () => { menu.hidden = !menu.hidden; gear.setAttribute('aria-expanded', String(!menu.hidden)); } }, icon('M4 6h10M18 6h2M4 12h2M10 12h10M4 18h8M16 18h4M16 4v4M8 10v4M14 16v4'));

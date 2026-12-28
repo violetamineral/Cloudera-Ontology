@@ -1,7 +1,8 @@
 // 화면 영어 문구: 한국어 문장 → 영어 (English text for the screens, keyed by the Korean sentence)
 const EN = {
  "화면 언어": "Display language",
- "바꾸면 화면을 다시 엽니다. 저장하지 않은 입력은 지워집니다.": "Changing this reopens the page. Unsaved input is cleared.",
+ "브라우저": "Browser",
+ "'브라우저' 는 브라우저 언어를 따릅니다. 바꾸면 화면을 다시 열고, 저장하지 않은 입력은 지워집니다.": "'Browser' follows your browser's language. Changing this reopens the page and clears unsaved input.",
  "임시 테이블": "Temporary table",
  "Impala INSERT 로 옮김": "Moved with Impala INSERT",
  "임시 폴더": "Temporary folder",
