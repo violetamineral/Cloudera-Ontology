@@ -302,7 +302,7 @@ def install(mod) -> None:
     def docs_roles():
         u = admin()
         try:
-            return jsonify(roles=A.ranger(u).principals()["roles"])
+            return jsonify(roles=A.ranger(u).roles())
         except GovError as e:
             return jsonify(roles=[], error=str(e))
 

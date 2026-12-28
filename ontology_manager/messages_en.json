@@ -1,4 +1,13 @@
 {
+ "{0} 데이터 읽는 중": "Reading data from {0}",
+ "Ranger 에서 역할과 그룹을 읽지 못해 권한의 대상은 비워 두었습니다.": "Roles and groups could not be read from Ranger, so the permissions have no principals yet.",
+ "데이터를 읽지 못해 구조만 본 테이블: {0}": "Tables whose data could not be read, so only their structure was used: {0}",
+ "업무 영역과 관계를 찾는 중": "Finding business areas and relationships",
+ "컬럼 태그와 업무 용어를 만드는 중 ({0}/{1})": "Creating column tags and business terms ({0}/{1})",
+ "일부 테이블은 컬럼 태그와 용어를 만들지 못했습니다: {0} ({1})": "Column tags and terms could not be created for some tables: {0} ({1})",
+ "LLM 이 설정되지 않아 컬럼 이름과 설명만으로 만들었습니다.": "No LLM is set up, so these were made from column names and comments only.",
+ "컬럼 이름이나 설명": "Column name or comment",
+ "컬럼 설명": "Column comment",
  "{0} 의 컬럼이 {1} 과 다릅니다. DDL 을 함께 올리거나 테이블을 나누세요.": "{0} has different columns from {1}. Upload the DDL as well, or use separate tables.",
  "{0}: 파일마다 타입이 달라 {1} 로 정했습니다.": "{0}: the type differs between files, so {1} was chosen.",
  "(이름 없음)": "(no name)",

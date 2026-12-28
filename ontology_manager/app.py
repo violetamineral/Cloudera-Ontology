@@ -21,6 +21,7 @@ import docs_api
 import files
 import governance as gov
 import graph
+import autogen
 import ontology
 import settings_store as store
 from bulk import Entry, Options
@@ -29,7 +30,7 @@ from ddl import Column, TableSpec, _partition, build_ddl, check_ident, normalize
 from governance import Atlas, GovError, Ranger
 from hdfs import check_folder, get_store
 from i18n import lang, pick, set_lang, tr, tr_values
-from impala_client import Impala
+from impala_client import Impala, ImpalaError
 from services import LoadError, LoadRequest, check_db, load
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -566,15 +567,60 @@ def propose(wid):
     return start(u, go)
 
 
+def sample_rows(c: Settings, info: list, step) -> tuple:
+    """테이블마다 몇 행만 읽는다 → ({테이블: 행}, 읽지 못한 테이블)"""
+    out, bad = {}, []
+    with Impala(c) as imp:
+        for t in info:
+            n = f"{t['db']}.{t['table']}"
+            step(tr("{0} 데이터 읽는 중", n))
+            cols = [x["name"] for x in t["columns"] if "<" not in x["type"] and "`" not in x["name"]]
+            try:
+                out[n] = imp.query(f"SELECT {', '.join(f'`{x}`' for x in cols)} FROM `{t['db']}`.`{t['table']}` LIMIT {autogen.SAMPLE}") if cols else []
+            except ImpalaError:
+                bad.append(n)
+    return out, bad
+
+
+@app.post("/api/works/<wid>/auto")
+def auto_onto(wid):
+    """업무지시서 없이 테이블만 보고 제안한다. 업무지시서 제안(plan)과 따로 둔다."""
+    u, d = user(), body()
+    w, c, s = get_work(wid, u), cfg(d.get("conn") or ""), conf()
+    if d.get("sample"):                     # 데이터는 앱 배포자의 권한으로 읽는다
+        need_admin()
+    a = atlas(u)
+
+    def go(step):
+        info = table_info(c, w["tables"], step)
+        step(tr("Atlas 의 기존 분류 읽는 중"))
+        known, notes = a.classifications(), []
+        try:
+            r = ranger(u)
+            who, lost = {k: v for k, v in r.principals().items() if k != "users"}, {"roles", "groups"} <= set(r.missing)
+        except GovError:
+            who, lost = {}, True
+        if lost:
+            notes.append(tr("Ranger 에서 역할과 그룹을 읽지 못해 권한의 대상은 비워 두었습니다."))
+        rows, bad = sample_rows(c, info, step) if d.get("sample") else ({}, [])
+        if bad:
+            notes.append(tr("데이터를 읽지 못해 구조만 본 테이블: {0}", ", ".join(bad)))
+        p = autogen.generate(s["llm"], s["gov"]["ca_bundle"], info, known, who, rows, SECRETS, step)
+        p.update(known=sorted(k["name"] for k in known), schema=info, notes=notes + p["notes"])
+        update_work(wid, u, lambda x: x.update(auto=p))
+        return p
+    return start(u, go)
+
+
 @app.post("/api/works/<wid>/apply")
 def apply(wid):
     u, d = user(), body()
-    w = get_work(wid, u)
-    if not w["plan"]:
+    w, key = get_work(wid, u), "auto" if d.get("source") == "auto" else "plan"
+    if not w.get(key):
         raise ontology.OntologyError(tr("매핑 제안을 먼저 만드세요."))
-    cols = {f"{t['db']}.{t['table']}": {c["name"] for c in t["columns"]} for t in w["plan"]["schema"]}
-    p = copy.deepcopy(w["plan"])
-    for k in ("classifications", "tags", "terms", "relations"):          # 화면에서 고친 내용
+    cols = {f"{t['db']}.{t['table']}": {c["name"] for c in t["columns"]} for t in w[key]["schema"]}
+    p = copy.deepcopy(w[key])
+    for k in ("classifications", "tags", "terms", "relations", "policies"):          # 화면에서 고친 내용
         if isinstance(d.get(k), list):
             p[k] = d[k]
     for t in p["tags"]:
@@ -590,7 +636,7 @@ def apply(wid):
         res = ontology.apply(a, p, g["glossary"], bool(d.get("propagate")), step, g["relation_tag"])
         tags = [f"{t['classification']}" for t in p["tags"] if t.get("use")]
         ok = {r["target"].split(" ← ")[1] for r in res if r["kind"] == "태그" and r["status"] != "실패"}
-        update_work(wid, u, lambda x: x.update(plan=p, applied=[t for t in dict.fromkeys([*x["applied"], *tags])
+        update_work(wid, u, lambda x: x.update({key: {**p, "done": True}}, applied=[t for t in dict.fromkeys([*x["applied"], *tags])
                                                                 if t in ok or t in x["applied"]]))
         return {"results": res}
     return start(u, go)
@@ -613,7 +659,7 @@ def onto_status(wid):
 def ranger_view():
     u = user()
     r = ranger(u)
-    return jsonify(policies=[gov.brief(p) for p in r.policies()], principals=r.principals(), masks=tr_values(gov.MASKS),
+    return jsonify(policies=[gov.brief(p) for p in r.policies()], principals=r.principals(), missing=r.missing, masks=tr_values(gov.MASKS),
                    kinds=tr_values(gov.KINDS), service=r.service, tags=sorted(c["name"] for c in atlas(u).classifications()))
 
 

@@ -6,7 +6,8 @@ A CAI Application that takes you from loading data to ontology setup, access con
 
 | Menu | What it does |
 |---|---|
-| Load | Uploads data and DDL to an HDFS/Ozone folder and creates Impala Iceberg v2 tables (bulk / single) |
+| Data load | Uploads data and DDL to an HDFS/Ozone folder and creates Impala Iceberg v2 tables (bulk / single) |
+| Auto ontology | Suggests classifications, tags, terms, relationships and permissions from the table structure alone (and a few rows of data if you choose), with no documents. You review and apply them the same way as in Ontology setup |
 | Ontology setup | Maps requirements and definition documents (docx, xlsx, md, txt) to tables and columns, suggests Atlas classifications (tags), terms and table relationships, and applies only what you confirm |
 | Access control | Creates Ranger tag policies (allow reading / deny / mask) from the applied tags |
 | Ontology graph | Shows tables read from Atlas, connected by relationships and lineage. Click a table to see its columns, tags, terms, Ranger policies and lineage. You can register and remove relationships |

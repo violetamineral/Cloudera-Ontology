@@ -366,8 +366,8 @@ def _s(v, n=500) -> str:
     return re.sub(r"\s+", " ", str(v or "")).strip()[:n]
 
 
-def clean(raw: dict, doc: str, tables: list, known: list) -> dict:
-    """제안을 실제 테이블·컬럼·분류와 대조한다. 맞지 않는 것은 버리고 이유를 남긴다."""
+def clean(raw: dict, doc: str, tables: list, known: list, auto: bool = False) -> dict:
+    """제안을 실제 테이블·컬럼·분류와 대조한다. 맞지 않는 것은 버리고 이유를 남긴다. auto 는 문서 없이 만든 제안이다."""
     flat = re.sub(r"\s+", "", doc)
     exist = {k["name"].lower(): k["name"] for k in known}
     cols = {f"{t['db']}.{t['table']}": {c["name"] for c in t["columns"]} for t in tables}
@@ -394,6 +394,12 @@ def clean(raw: dict, doc: str, tables: list, known: list) -> dict:
         e = re.sub(r"\s+", "", str(e or ""))
         return len(e) >= 4 and e in flat
 
+    def grade(x):
+        """문서가 있으면 근거를 찾은 것만, 자동 생성이면 확신이 낮지 않은 것만 미리 고른다."""
+        if auto:
+            return {"use": x.get("confidence") != "low", "evidence": _s(x.get("reason")), "proven": False, "auto": True, "sure": x.get("confidence") != "low"}
+        return {"use": proven(x.get("evidence")), "evidence": _s(x.get("evidence")), "proven": proven(x.get("evidence"))}
+
     def tag_name(v):
         n = re.sub(r"[^A-Za-z0-9_]+", "_", _s(v, 100)).strip("_")
         return exist.get(n.lower()) or (n if TAG_NAME.match(n) else "")
@@ -414,8 +420,7 @@ def clean(raw: dict, doc: str, tables: list, known: list) -> dict:
         seen.add((table, col, n))
         if n not in exist.values():
             defs.setdefault(n, {"name": n, "parent": "", "description": ""})
-        tags.append({"use": proven(t.get("evidence")), "table": table, "column": col, "classification": n,
-                     "reason": _s(t.get("reason")), "evidence": _s(t.get("evidence")), "proven": proven(t.get("evidence"))})
+        tags.append({"table": table, "column": col, "classification": n, "reason": "" if auto else _s(t.get("reason")), **grade(t)})
     terms = []
     for t in rows("terms"):
         targets = []
@@ -426,8 +431,7 @@ def clean(raw: dict, doc: str, tables: list, known: list) -> dict:
         # Atlas 용어 이름에는 @ 와 . 을 쓸 수 없다
         name = re.sub(r"[@.]", " ", _s(t.get("name"), 100)).strip()
         if name and name not in {x["name"] for x in terms}:
-            terms.append({"use": proven(t.get("evidence")), "name": name, "definition": _s(t.get("definition"), 2000),
-                          "targets": targets, "evidence": _s(t.get("evidence")), "proven": proven(t.get("evidence"))})
+            terms.append({"name": name, "definition": _s(t.get("definition"), 2000), "targets": targets, **grade(t)})
     final = {t["classification"] for t in tags}
     for d in defs.values():
         if d["parent"] and d["parent"] not in exist.values() and d["parent"] not in defs:
@@ -444,19 +448,20 @@ def clean(raw: dict, doc: str, tables: list, known: list) -> dict:
             dropped.append(tr("관계 {0} → {1}: 없는 테이블·컬럼", _s(r.get('from'), 80), _s(r.get('to'), 80)))
         elif a not in joined:
             joined.add(a)
-            relations.append({"use": proven(r.get("evidence")), "from_table": a[0], "from_column": a[1], "to_table": b[0], "to_column": b[1],
-                              "label": _s(r.get("label"), 100), "evidence": _s(r.get("evidence")), "proven": proven(r.get("evidence"))})
+            relations.append({"from_table": a[0], "from_column": a[1], "to_table": b[0], "to_column": b[1], "label": _s(r.get("label"), 100), **grade(r)})
     for g in graph.guess([{"id": f"{t['db']}.{t['table']}", "columns": t["columns"]} for t in tables]):
         if (g["from"], g["from_column"]) not in joined:
             relations.append({"use": False, "from_table": g["from"], "from_column": g["from_column"], "to_table": g["to"], "to_column": g["to_column"],
                               "label": "", "evidence": "", "proven": False, "guess": True})
-    policies = []
+    policies, listed = [], set()
     for p in rows("policies"):
         n, kind = tag_name(p.get("classification")), p.get("kind")
         if n and (n in final or n in exist.values()) and kind in ("allow", "deny", "mask"):
             row = {"tag": n, "kind": kind, "mask": p.get("mask") if p.get("mask") in MASKS else "MASK",
-                   "who": _s(p.get("who"), 200), "evidence": _s(p.get("evidence")), "proven": proven(p.get("evidence"))}
-            if row not in policies:
+                   "who": _s(p.get("who"), 200), **grade(p)}
+            same = (n, kind, row["mask"] if kind == "mask" else "", row["who"].lower())     # 표와 글에서 같은 권한을 두 번 읽을 수 있다
+            if same not in listed:
+                listed.add(same)
                 policies.append(row)
     return {"classifications": [d for n, d in defs.items() if n in keep], "tags": tags, "terms": terms,
             "relations": relations, "policies": policies, "dropped": dropped[:50]}

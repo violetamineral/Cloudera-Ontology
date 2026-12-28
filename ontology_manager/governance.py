@@ -20,6 +20,11 @@ class GovError(RuntimeError):
     pass
 
 
+class Denied(GovError):
+    # 서비스가 권한이 없다고 거부했다 (Ranger 는 400 으로도 답한다)
+    pass
+
+
 def jwt_claims(tok: str) -> dict:
     """서명 검증 없이 본문만 읽는다 (화면 표시용). 검증은 Knox 와 각 서비스가 한다."""
     try:
@@ -147,7 +152,7 @@ class Rest:
         if r.status_code in ok:
             return None
         if r.status_code >= 400:
-            raise GovError(f"{self.name} {tr('권한 없음') if r.status_code == 403 else tr('오류')} "
+            raise (Denied if r.status_code in (400, 403) else GovError)(f"{self.name} {tr('권한 없음') if r.status_code == 403 else tr('오류')} "
                            f"(HTTP {r.status_code}): {self._message(r)}")
         try:
             return r.json() if r.content else {}
@@ -297,12 +302,20 @@ class Ranger(Rest):
     def hive_policies(self) -> list:
         return self.call("GET", f"/public/v2/api/service/{quote(self.hive)}/policy", params={"pageSize": 5000}) or []
 
+    def roles(self) -> list:
+        return sorted(r["name"] for r in self.call("GET", "/public/v2/api/roles", params={"pageSize": 500}) or [])
+
     def principals(self) -> dict:
-        roles = self.call("GET", "/public/v2/api/roles", params={"pageSize": 500}) or []
-        groups = self.call("GET", "/xusers/groups", params={"pageSize": 500}) or {}
-        users = self.call("GET", "/xusers/users", params={"pageSize": 500}) or {}
-        return {"roles": sorted(r["name"] for r in roles), "groups": sorted(g["name"] for g in groups.get("vXGroups") or []),
-                "users": sorted(u["name"] for u in users.get("vXUsers") or [])}
+        """목록마다 필요한 권한이 달라 따로 읽는다. 읽지 못한 종류는 missing 에 남긴다."""
+        out, self.missing = {}, []
+        for kind, path, key in (("roles", "/public/v2/api/roles", ""), ("groups", "/xusers/groups", "vXGroups"), ("users", "/xusers/users", "vXUsers")):
+            try:
+                got = self.call("GET", path, params={"pageSize": 500}) or {}
+                out[kind] = sorted(x["name"] for x in (got.get(key) if key else got) or [])
+            except Denied:
+                out[kind] = []
+                self.missing.append(kind)
+        return out
 
 
 def policy_item(rule: dict) -> dict:
