@@ -56,7 +56,8 @@ function samples(list) { return list && list.length ? more(T`변환하지 못한
 const S = { me: null, works: [], work: null, conn: '', menu: 'load', tab: {}, stage: {} };
 const settingsPage = part => box => pageSettings(box, part);
 const MENUS = {
-  load: [T('적재'), { bulk: [T('일괄 적재'), pageBulk], single: [T('단건 적재'), pageSingle], docs: [T('문서 적재'), pageDocs] }],
+  load: [T('데이터 적재'), { bulk: [T('일괄 적재'), pageBulk], single: [T('단건 적재'), pageSingle], docs: [T('문서 적재'), pageDocs] }],
+  auto: [T('온톨로지 자동 생성'), { gen: [T('테이블로 자동 생성'), pageAuto], now: [T('적용 현황'), pageStatus] }],
   onto: [T('온톨로지 구성'), { map: [T('업무지시서 매핑'), pageMap], now: [T('적용 현황'), pageStatus] }],
   perm: [T('권한 설정'), { make: [T('정책 만들기'), pagePolicy], list: [T('정책 현황'), pagePolicies], docs: [T('문서 권한'), pageDocAccess] }],
   graph: [T('온톨로지 그래프'), { view: [T('그래프'), pageGraph], rel: [T('관계 연결'), pageRelations] }],
@@ -100,7 +101,7 @@ function frame() {
     m.conns.length ? h('label', {}, h('span', {}, 'Impala'), sel(m.conns, S.conn, v => { S.conn = v; dbCache = null; })) : null,
     h('button', { type: 'button', class: m.login ? 'on' : '', onclick: loginDialog }, m.auth === 'kerberos' ? 'Kerberos' + (m.login ? '' : T(' (관리자 전용)')) : m.login ? T('로그인: ') + m.login : AUTH_NAME[m.auth]), viewTools());
   if (w) $('#top select').value = w.id;
-  const c = { load: w ? w.tables.length : 0, onto: w ? w.applied.length : 0, perm: w ? w.policies.length : 0 }, unit = { load: T('테이블'), onto: T('태그'), perm: T('정책') };
+  const c = { load: w ? w.tables.length : 0, auto: w && w.auto && w.auto.done ? w.auto.tags.filter(t => t.use).length : 0, onto: w ? w.applied.length : 0, perm: w ? w.policies.length : 0 }, unit = { load: T('테이블'), auto: T('태그'), onto: T('태그'), perm: T('정책') };
   put($('#side'), Object.entries(MENUS).map(([k, [t]], i) => [k === 'admin' && h('hr'), h('button', { type: 'button', title: t, 'aria-current': S.menu === k ? 'page' : null, onclick: () => go(k) },
     h('span', { class: 'no' + (c[k] ? ' done' : '') }, k === 'admin' ? '⚙' : i + 1), h('span', { class: 't' }, t), c[k] ? h('span', { class: 'cnt' }, `${unit[k]} ${c[k]}`) : null)]),
     h('div', { class: 'who', title: m.user }, h('span', { class: 'av' }, m.user.slice(0, 1).toUpperCase()), h('span', { class: 't' }, m.user)));
@@ -117,7 +118,7 @@ async function openWork(id) { S.work = await api('works/' + id); for (const k in
 const workName = () => { const t = new Date(), p = n => String(n).padStart(2, '0'); return { name: T`작업 ${p(t.getMonth() + 1)}-${p(t.getDate())} ${p(t.getHours())}:${p(t.getMinutes())}` }; };   // 서버가 아니라 쓰는 사람의 시각으로
 async function newWork() { const w = await api('works', workName()); S.works = await api('works'); await openWork(w.id); toast(T('새 작업을 만들었습니다')); }
 async function reload() { G.data = null; S.work = await api('works/' + S.work.id); frame(); }
-function needTables(box, what) { put(box, card(what, h('div', { class: 'empty' }, T('이 작업에 테이블이 없습니다. 적재하거나 이미 있는 테이블을 골라 주세요.'), h('div', { style: 'margin-top:10px' }, btn(T('적재로 이동'), () => go('load')), ' ', btn(T('온톨로지에서 테이블 고르기'), () => go('onto', 'map')))))); }
+function needTables(box, what) { put(box, card(what, h('div', { class: 'empty' }, T('이 작업에 테이블이 없습니다. 적재하거나 이미 있는 테이블을 골라 주세요.'), h('div', { style: 'margin-top:10px' }, btn(T('데이터 적재로 이동'), () => go('load')), ' ', btn(T('온톨로지에서 테이블 고르기'), () => go('onto', 'map')))))); }
 function dialog(title, ...kids) { const d = h('dialog', { onclose: () => d.remove() }, h('h2', {}, title), h('div', { class: 'in' }, kids)); document.body.append(d); d.showModal(); return d; }
 const AUTH_NAME = { kerberos: 'Kerberos', basic: T('Atlas·Ranger 로그인'), knox: T('Knox 인증') };
 function loginDialog() {
@@ -187,7 +188,7 @@ function results(box, res) {
       h('td', {}, r.message, [...r.warnings, ...(r.report ? r.report.warnings : [])].map(w => h('div', { class: 'quote' }, w)),
         r.report && Object.keys(r.report.nulled).length ? h('div', { class: 'quote' }, T('NULL 로 바꾼 값: ') + Object.entries(r.report.nulled).map(([k, v]) => T`${k} ${v}건`).join(', ')) : null, samples(r.report ? r.report.samples : r.samples))])),
     sql.length ? more(T('실행한 SQL'), h('pre', {}, sql.join(';\n\n') + ';')) : null]),
-    h('div', { class: 'next' }, btn(T('다음: 온톨로지 구성'), () => go('onto', 'map'), { cls: 'pri', disabled: !S.work.tables.length })));
+    h('div', { class: 'next' }, btn(T('업무지시서로 온톨로지 구성'), () => go('onto', 'map'), { disabled: !S.work.tables.length }), btn(T('다음: 온톨로지 자동 생성'), () => go('auto', 'gen'), { cls: 'pri', disabled: !S.work.tables.length })));
 }
 
 // ------------------------------------------------------------ 적재: 일괄
@@ -256,11 +257,17 @@ function pageSingle(box) {
 }
 
 // ------------------------------------------------------------ 온톨로지: 매핑
-function pageMap(box) {
+function pageAuto(box) { pageMap(box, true); }
+function pageMap(box, auto) {                // auto: 업무지시서 없이 테이블만 보고 만든다
   const w = S.work, tbox = h('div'), dbox = h('div'), pbox = h('div'), jbox = h('div'), out = h('div');
-  put(box, h('p', { class: 'lead' }, T('업무지시서를 테이블·컬럼과 매핑해 Atlas 분류(태그)와 업무 용어를 제안합니다. 확인하고 고친 뒤 적용합니다.')),
+  put(box, h('p', { class: 'lead' }, auto ? T('업무지시서나 용어집이 없어도 테이블 이름, 컬럼, 설명을 보고 분류(태그), 업무 용어, 테이블 관계, 권한을 제안합니다. 확인하고 고친 뒤 적용합니다.') : T('업무지시서를 테이블·컬럼과 매핑해 Atlas 분류(태그)와 업무 용어를 제안합니다. 확인하고 고친 뒤 적용합니다.')),
     S.me.login ? null : msg('warn', S.me.auth === 'kerberos' ? T('Atlas 는 앱 관리자만 사용할 수 있습니다.') : T('Atlas 를 쓰려면 먼저 오른쪽 위에서 로그인하세요.')), S.me.llm ? null : msg('', T('LLM 이 설정되지 않아 단순 규칙으로만 매핑합니다. 관리 > LLM 에서 주소와 모델을 넣으면 문맥까지 보고 제안합니다.')), tbox, dbox, jbox, pbox, out);
-  drawTables(); drawDoc(); if (w.plan) drawPlan(w.plan);
+  drawTables(); (auto ? drawAuto : drawDoc)(); const saved0 = auto ? w.auto : w.plan; if (saved0) drawPlan(saved0);
+  function drawAuto() {
+    const data = check(T`데이터도 함께 보기 (테이블마다 ${5}행을 LLM 으로 보냅니다)`, false); data.input.disabled = !S.me.admin || !S.me.llm;
+    put(dbox, card(T('2. 자동 생성'), [data, h('div', { class: 'quote' }, T('컬럼 설명이 없을 때 켜면 더 정확합니다. 개인정보가 들어 있을 수 있으니 LLM 으로 보내도 되는 데이터인지 먼저 확인하세요.')),
+      h('div', { class: 'next' }, btn(w.auto ? T('다시 생성') : T('온톨로지 생성'), async () => { put(pbox); put(out); const p = await runJob(api(`works/${w.id}/auto`, { conn: S.conn, sample: data.input.checked }), jbox); w.auto = p; drawAuto(); drawPlan(p); }, { cls: 'pri', box: jbox }))]));
+  }
   function drawTables() {
     const add = h('div'), save = async t => { S.work = await api(`works/${w.id}/tables`, { tables: t }); w.tables = S.work.tables; frame(); drawTables(); };
     put(tbox, card(T('1. 대상 테이블'), [w.tables.length ? h('div', {}, w.tables.map(t => h('span', { class: 'tag' }, t, ' ', h('button', { type: 'button', class: 'btn sm', style: 'border:0;background:none;padding:0 2px', 'aria-label': t + T(' 빼기'), onclick: () => save(w.tables.filter(x => x !== t)).catch(e => toast(e.message)) }, '×')))) : h('div', { class: 'empty' }, T('적재한 테이블이 자동으로 들어옵니다. 이미 있는 테이블도 추가할 수 있습니다.')), add],
@@ -281,9 +288,9 @@ function pageMap(box) {
       h('div', { class: 'next' }, btn(T('매핑 제안 만들기'), async () => { put(pbox); put(out); const p = await runJob(api(`works/${w.id}/propose`, { conn: S.conn }), jbox); w.plan = p; drawPlan(p); }, { cls: 'pri', box: jbox, disabled: !w.docs.length }))], btn(T('문서 추가'), () => file.click(), { cls: 'sm' })));
   }
   function drawPlan(p) {
-    const cols = Object.fromEntries(p.schema.map(t => [`${t.db}.${t.table}`, t.columns.map(c => c.name)])), proof = x => x.proven ? h('div', { class: 'quote' }, h('span', { class: 'tag ok' }, T('문서에 있음')), x.evidence) : x.manual ? h('span', { class: 'tag' }, T('직접 추가')) : h('div', { class: 'quote' }, h('span', { class: 'tag warn' }, T('문서에서 못 찾음')), x.evidence);
+    const cols = Object.fromEntries(p.schema.map(t => [`${t.db}.${t.table}`, t.columns.map(c => c.name)])), proof = x => x.auto ? h('div', { class: 'quote' }, h('span', { class: 'tag ' + (x.sure ? '' : 'warn') }, x.sure ? T('테이블에서 추정') : T('확인 필요')), x.evidence) : x.proven ? h('div', { class: 'quote' }, h('span', { class: 'tag ok' }, T('문서에 있음')), x.evidence) : x.manual ? h('span', { class: 'tag' }, T('직접 추가')) : h('div', { class: 'quote' }, h('span', { class: 'tag warn' }, T('문서에서 못 찾음')), x.evidence);
     const use = x => h('input', { type: 'checkbox', checked: x.use, 'aria-label': T('적용'), onchange: e => x.use = e.target.checked }), names = () => [...new Set([...p.known, ...p.classifications.map(c => c.name)])];
-    const rels = p.relations || [];
+    const rels = p.relations || [], pols = p.policies || [];
     const cls = h('datalist', { id: 'cls' }), tagBox = h('div'), clsBox = h('div'); const prop = check(T('계보(lineage)를 따라 하위 테이블에도 전파'), false);
     function sync(from, to) { if (from && !p.known.includes(from) && !p.tags.some(t => t.classification === from)) p.classifications = p.classifications.filter(c => c.name !== from); if (to && !names().includes(to)) p.classifications.push({ name: to, parent: '', description: '' }); }
     function drawCls() {
@@ -292,16 +299,17 @@ function pageMap(box) {
     }
     function drawTags() {
       put(tagBox, p.tags.length ? table([T('적용'), T('테이블'), T('컬럼'), T('분류(태그)'), T('근거'), T('이유')], p.tags.map(t => [use(t), sel(Object.keys(cols), t.table, v => { t.table = v; t.column = ''; drawTags(); }), sel({ '': T('(테이블 전체)'), ...Object.fromEntries((cols[t.table] || []).map(c => [c, c])) }, t.column, v => t.column = v),
-        h('td', {}, text(t.classification, { list: 'cls', 'aria-label': T('분류'), onchange: e => { const old = t.classification; t.classification = e.target.value.trim(); sync(old, t.classification); drawCls(); } }), h('span', { class: 'tag ' + (p.known.includes(t.classification) ? '' : 'warn') }, p.known.includes(t.classification) ? T('기존') : T('새로 만듦'))), proof(t), t.reason])) : h('div', { class: 'empty' }, T('지시서에서 연결할 컬럼을 찾지 못했습니다. 직접 추가할 수 있습니다.')));
+        h('td', {}, text(t.classification, { list: 'cls', 'aria-label': T('분류'), onchange: e => { const old = t.classification; t.classification = e.target.value.trim(); sync(old, t.classification); drawCls(); } }), h('span', { class: 'tag ' + (p.known.includes(t.classification) ? '' : 'warn') }, p.known.includes(t.classification) ? T('기존') : T('새로 만듦'))), proof(t), t.reason])) : h('div', { class: 'empty' }, auto ? T('태그를 붙일 컬럼을 찾지 못했습니다. 직접 추가할 수 있습니다.') : T('지시서에서 연결할 컬럼을 찾지 못했습니다. 직접 추가할 수 있습니다.')));
     }
     drawCls(); drawTags();
     put(pbox, cls, p.notes.map(n => msg('', n)), card(T`3. 분류(태그) 매핑 ${p.tags.length}건`, tagBox, btn(T('직접 추가'), () => { p.tags.push({ use: true, manual: true, table: Object.keys(cols)[0], column: '', classification: names()[0] || 'NEW_TAG', reason: '', evidence: '' }); sync('', p.tags.at(-1).classification); drawCls(); drawTags(); }, { cls: 'sm' })),
       card(T`4. 새로 만들 분류`, clsBox), p.terms.length ? card(T`5. 업무 용어 ${p.terms.length}건`, table([T('적용'), T('용어'), T('정의'), T('연결 대상'), T('근거')], p.terms.map(t => [use(t), text(t.name, { onchange: e => t.name = e.target.value.trim() }), h('textarea', { rows: 2, value: t.definition, onchange: e => t.definition = e.target.value }), h('td', { class: 'code' }, t.targets.map(x => h('div', {}, x))), proof(t)]))) : null,
       rels.length ? card(T`${p.terms.length ? 6 : 5}. 테이블 관계 ${rels.length}건`, table([T('적용'), T('가리키는 컬럼'), T('기준 컬럼'), T('관계 이름'), T('근거')], rels.map(r => [use(r), h('td', { class: 'code' }, `${r.from_table}.${r.from_column}`), h('td', { class: 'code' }, `${r.to_table}.${r.to_column}`), text(r.label, { 'aria-label': T('관계 이름'), onchange: e => r.label = e.target.value.trim() }), r.guess ? h('span', { class: 'tag' }, T('컬럼 이름이 같아 추정')) : proof(r)]))) : null,
+      auto && pols.length ? card(T`권한 제안 ${pols.length}건`, [h('p', { class: 'lead' }, T('고른 권한은 Atlas 에 적용한 뒤 권한 설정 단계에 미리 채워집니다. 대상을 확인하고 거기서 Ranger 에 적용하세요.')), table([T('적용'), T('태그'), T('정책'), T('마스킹 방식'), T('대상'), T('근거')], pols.map(x => [use(x), h('td', { class: 'code' }, x.tag), { allow: T('조회 허용'), deny: T('조회 차단'), mask: T('마스킹') }[x.kind], x.kind === 'mask' ? x.mask : '', x.who || T('(직접 선택)'), proof(x)]))]) : null,
       p.dropped.length ? more(T`맞지 않아 뺀 제안 ${p.dropped.length}건`, h('pre', {}, p.dropped.join('\n'))) : null,
       h('div', { class: 'next' }, prop, btn(T('Atlas 에 적용'), async () => {
         if (!p.tags.some(t => t.use) && !p.terms.some(t => t.use) && !rels.some(t => t.use)) throw new Error(T('적용할 항목을 고르세요.'));
-        const r = await runJob(api(`works/${w.id}/apply`, { classifications: p.classifications, tags: p.tags, terms: p.terms, relations: rels, propagate: prop.input.checked }), out); await reload(); Object.assign(w, S.work);
+        const r = await runJob(api(`works/${w.id}/apply`, { classifications: p.classifications, tags: p.tags, terms: p.terms, relations: rels, policies: pols, source: auto ? 'auto' : 'plan', propagate: prop.input.checked }), out); await reload(); Object.assign(w, S.work);
         const bad = r.results.filter(x => x.status === '실패').length;
         put(out, card(T('적용 결과'), [msg(bad ? 'bad' : 'ok', bad ? T`${r.results.length}건 중 ${bad}건이 실패했습니다. 실패한 항목을 고친 뒤 다시 적용하면 이미 끝난 항목은 건너뜁니다.` : T`${r.results.length}건을 모두 처리했습니다.`), table([T('상태'), T('종류'), T('대상'), T('내용')], r.results.map(x => [badge(x.status), T(x.kind), h('td', { class: 'code' }, x.target), x.message]))]),
           h('div', { class: 'next' }, btn(T('그래프로 보기'), () => go('graph', 'view')), btn(T('다음: 권한 설정'), () => go('perm', 'make'), { cls: 'pri', disabled: !S.work.applied.length })));
@@ -319,7 +327,8 @@ async function pageStatus(box) {
 async function pagePolicy(box) {
   put(box, h('div', { class: 'msg job' }, h('span', { class: 'spin' }), T('Ranger 에서 읽는 중')));
   const d = await api('ranger'), w = S.work, prev = h('div'), rows = [], area = h('div');
-  const sug = (w.plan && w.plan.policies || []).filter(p => w.applied.includes(p.tag) || d.tags.includes(p.tag));
+  const once = new Set(), from = [...(w.plan && w.plan.policies || []), ...(w.auto && w.auto.done ? w.auto.policies.filter(p => p.use) : [])];     // 자동 생성은 적용한 것만 가져온다
+  const sug = from.filter(p => { const k = [p.tag, p.kind, p.kind === 'mask' ? p.mask : '', p.who].join('|').toLowerCase(); return !once.has(k) && once.add(k); }).filter(p => w.applied.includes(p.tag) || d.tags.includes(p.tag));
   const named = (k, who) => d.principals[k].filter(n => who.split(/[,/;]/).some(x => x.trim().toLowerCase() === n.toLowerCase()));   // Ranger 에 있는 이름과 똑같을 때만 미리 채운다
   for (const p of sug) rows.push({ tag: p.tag, kind: p.kind, mask: p.mask, roles: named('roles', p.who), groups: named('groups', p.who), users: named('users', p.who), hint: [p.who && T('대상: ') + p.who, p.evidence].filter(Boolean).join(' / ') });
   if (!rows.length) rows.push({ tag: w.applied[0] || '', kind: 'allow', mask: 'MASK', roles: [], groups: [], users: [], hint: '' });
@@ -328,16 +337,22 @@ async function pagePolicy(box) {
     const chips = h('div'), kind = sel(ids, 'roles', () => fill()), dl = h('datalist', { id: 'who' + Math.random().toString(36).slice(2) }), name = text('', { list: dl.id, placeholder: T('이름 입력 또는 선택'), onchange: () => addOne() });
     const fill = () => put(dl, d.principals[kind.value].map(n => h('option', { value: n })));
     const show = () => put(chips, Object.keys(ids).flatMap(k => r[k].map(n => h('span', { class: 'tag' }, `${ids[k]} ${n} `, h('button', { type: 'button', class: 'btn sm', style: 'border:0;background:none;padding:0 2px', 'aria-label': n + T(' 빼기'), onclick: () => { r[k] = r[k].filter(x => x !== n); show(); put(prev); } }, '×')))));
-    const addOne = () => { const n = name.value.trim(); if (!n) return; if (!d.principals[kind.value].includes(n)) { toast(T`Ranger 에 없는 ${ids[kind.value]}입니다: ${n}`); return; } if (!r[kind.value].includes(n)) r[kind.value].push(n); name.value = ''; show(); put(prev); };
+    const addOne = () => { const n = name.value.trim(); if (!n) return; if (!d.principals[kind.value].includes(n) && !d.missing.includes(kind.value)) { toast(T`Ranger 에 없는 ${ids[kind.value]}입니다: ${n}`); return; } if (!r[kind.value].includes(n)) r[kind.value].push(n); name.value = ''; show(); put(prev); };
     fill(); show(); return h('td', { style: 'min-width:260px' }, chips, h('div', { class: 'row', style: 'gap:6px;flex-wrap:nowrap' }, kind, name, dl));
   }
+  function masksFor(tag) {                    // 태그가 붙은 컬럼의 타입에 맞는 마스킹만 보여 준다. 타입을 모르면 모두 보여 준다
+    const types = [w.plan, w.auto].filter(Boolean).flatMap(p => p.tags.filter(t => t.use && t.classification === tag).flatMap(t => p.schema.filter(x => `${x.db}.${x.table}` === t.table).flatMap(x => x.columns.filter(c => !t.column || c.name === t.column).map(c => c.type))));
+    const date = types.filter(t => /^(date|timestamp)/i.test(t)).length;
+    return Object.fromEntries(Object.entries(d.masks).filter(([k]) => !types.length || (k === 'MASK_DATE_SHOW_YEAR' ? date : !k.startsWith('MASK_SHOW_') || date < types.length)));
+  }
   function draw() {
-    put(prev); put(area, table([T('태그'), T('정책'), T('마스킹 방식'), T('대상'), T('업무지시서 근거'), ''], rows.map((r, i) => { const m = sel(d.masks, r.mask, v => { r.mask = v; put(prev); }); m.disabled = r.kind !== 'mask';
-      return [sel({ '': T('(선택)'), ...Object.fromEntries(tags.map(t => [t, t])) }, r.tag, v => { r.tag = v; put(prev); }), sel(d.kinds, r.kind, v => { r.kind = v; m.disabled = v !== 'mask'; put(prev); }), m, who(r), h('td', { class: 'quote' }, r.hint), btn(T('빼기'), () => { rows.splice(i, 1); draw(); }, { cls: 'sm' })]; })));
+    put(prev); put(area, table([T('태그'), T('정책'), T('마스킹 방식'), T('대상'), T('근거'), ''], rows.map((r, i) => { const fit = masksFor(r.tag); if (!fit[r.mask]) r.mask = 'MASK'; const m = sel(fit, r.mask, v => { r.mask = v; put(prev); }); m.disabled = r.kind !== 'mask';
+      return [sel({ '': T('(선택)'), ...Object.fromEntries(tags.map(t => [t, t])) }, r.tag, v => { r.tag = v; draw(); }), sel(d.kinds, r.kind, v => { r.kind = v; m.disabled = v !== 'mask'; put(prev); }), m, who(r), h('td', { class: 'quote' }, r.hint), btn(T('빼기'), () => { rows.splice(i, 1); draw(); }, { cls: 'sm' })]; })));
   }
   draw();
   const lines = p => p.items.map(x => h('div', {}, x));
   put(box, h('p', { class: 'lead' }, T`태그를 기준으로 Ranger 정책(${d.service})을 만듭니다. 태그가 붙은 테이블과 컬럼에 모두 적용되므로, 다른 테이블에도 같은 태그가 있는지 확인하세요.`), w.applied.length ? null : msg('', T('이 작업에서 적용한 태그가 아직 없습니다. Atlas 에 있는 태그로도 정책을 만들 수 있습니다.')),
+    d.missing.length ? msg('warn', T`Ranger 에서 ${d.missing.map(k => ids[k]).join(', ')} 목록을 읽을 권한이 없습니다. 이름을 직접 입력할 수 있지만 맞는 이름인지 확인하지 못하며, 정책을 적용하려면 Ranger 관리 권한이 필요합니다.`) : null,
     card(T('1. 규칙'), area, btn(T('규칙 추가'), () => { rows.push({ tag: '', kind: 'allow', mask: 'MASK', roles: [], groups: [], users: [], hint: '' }); draw(); }, { cls: 'sm' })),
     h('div', { class: 'next', style: 'margin-bottom:14px' }, btn(T('미리 보기'), async () => {
       const rules = rows.map(({ hint, ...r }) => r); if (!rules.length) throw new Error(T('규칙을 추가하세요.'));
