@@ -4,7 +4,7 @@ from __future__ import annotations
 import re
 
 import ontology
-from governance import MASKS
+from governance import AUTO_MASKS as MASKS
 from i18n import lang, tr
 from ontology import OntologyError, _s
 
@@ -26,6 +26,7 @@ OVERVIEW = """당신은 데이터 거버넌스 담당자입니다. 업무 문서
 - classifications 에는 업무 영역(테이블에 붙임)과 보호 수준(개인정보, 민감 정보처럼 컬럼에 붙임)을 모두 5~15개로 정하세요. [이미 있는 분류]를 쓸 때도 이름을 적으세요.
 - tags 에는 테이블마다 업무 영역 분류를 하나씩 붙이세요. 컬럼 태그는 다음 단계에서 정합니다.
 - relations 는 테이블을 조인하는 키 관계입니다. 여러 행이 한 행을 가리키는 방향(N→1)으로 쓰세요.
+- MASK 와 MASK_SHOW_ 로 시작하는 방식은 한글을 가리지 못합니다. 이름, 주소처럼 한글이 들어가는 컬럼에는 MASK_HASH 나 MASK_NULL 을 쓰세요.
 - policies 는 보호가 필요한 분류의 마스킹이나 차단, 업무 영역의 조회 허용입니다. 맞는 대상이 [대상 후보]에 없으면 who 를 빈 문자열로 두세요.""" % ", ".join(MASKS) + RULES
 DETAIL = """당신은 데이터 거버넌스 담당자입니다. 업무 문서 없이 테이블 구조만 보고 컬럼 태그와 업무 용어를 만드세요.
 {"tags":[{"table":"db.table","column":"컬럼명","classification":"분류 이름","reason":"이유","confidence":"high|low"}],

@@ -672,5 +672,22 @@ const EN = {
  "Parquet 폴더를 읽는 임시 테이블입니다. 여기서 대상 테이블로 INSERT 합니다.": "A temporary table over the Parquet folder. Rows are inserted into the target table from here.",
  "지금 보고 있는 테이블입니다.": "The table you are viewing.",
  "이 테이블을 읽어 만든 곳입니다.": "What was built from this table.",
- "이 테이블을 읽어 만든 자료가 아직 없습니다.": "Nothing has been built from this table yet."
+ "이 테이블을 읽어 만든 자료가 아직 없습니다.": "Nothing has been built from this table yet.",
+ "이메일 아이디 가리기": "Hide the email user name",
+ "전화번호 가운데 가리기": "Hide the middle of a phone number",
+ "정한 문구로 바꾸기": "Replace with fixed text",
+ "비공개": "HIDDEN",
+ "숫자를 10 단위로 내림": "Round a number down to tens",
+ "마스킹 식": "Masking expression",
+ "예시 넣기": "Insert an example",
+ "예시 값": "Sample value",
+ "시험": "Try",
+ "결과 타입이 {0} 입니다. 컬럼과 같은 {1} 이 되도록 CAST 를 쓰세요.": "The result type is {0}. Use CAST so that it matches the column type, {1}.",
+ "{col} 자리에 컬럼 값이 들어갑니다. Impala 와 Hive 양쪽에 있는 함수를 쓰세요.": "{col} stands for the column value. Use functions available in both Impala and Hive.",
+ "다른 마스킹 규칙에서 빼 줄 대상에게 씁니다. 먼저 쓰이도록 정책 맨 위에 넣습니다.": "Use this to exempt someone from other masking rules. It is placed at the top of the policy so that it is used first.",
+ "이 태그가 붙은 컬럼 타입({0})에는 맞지 않는 방식입니다.": "This method does not suit the types of the tagged columns ({0}).",
+ "한 사람이 여러 마스킹 항목에 해당하면 위에 있는 항목이 쓰입니다.": "If several masking items match a person, the one listed first is used.",
+ "한글까지 모두 가리기": "Hide every character, including Korean",
+ "이름은 첫 글자만 보이기": "Show only the first character of a name",
+ "영문과 숫자만 가립니다. Impala 에서 한글은 그대로 보이므로, 한글 값이면 해시값, NULL, Custom 중에서 고르세요.": "Hides only Latin letters and digits. In Impala, Korean text stays visible, so use Hash, NULL or Custom for Korean values."
 };

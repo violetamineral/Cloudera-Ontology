@@ -153,3 +153,4 @@ button.pill{cursor:pointer}button.pill:hover{border-color:var(--blue)}.pill.in{b
 .hit{border:1px solid var(--line);border-radius:10px;padding:10px 14px;margin-top:8px}.ht{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-bottom:5px}.ht small{color:var(--muted);margin-left:auto}
 .chk[hidden]{display:none}
 th.n{text-align:right}
+td.mask small{display:block;max-width:240px;color:var(--muted);margin-top:4px}td.mask small.odd{color:var(--orange)}.cust{margin-top:6px;min-width:230px;max-width:340px;display:grid;gap:6px}.cust textarea{width:100%;box-sizing:border-box;resize:vertical}.cust .msg{margin:4px 0;overflow-wrap:anywhere}.tryr{overflow-wrap:anywhere}.tryr small{display:inline!important}

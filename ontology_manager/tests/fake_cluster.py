@@ -62,7 +62,9 @@ class FakeImpala:
         if self.fail_on and self.fail_on in sql:
             raise RuntimeError(f"AnalysisException: injected failure ({self.fail_on})")
         q = re.findall(r"`([^`]+)`\.`([^`]+)`", sql)
-        if sql.startswith("SELECT 1"):
+        if sql.startswith("SELECT CAST(x.v"):
+            self.rows = [("ok", "STRING")]
+        elif sql.startswith("SELECT 1"):
             self.rows = [(1,)]
         elif sql.startswith("SHOW DATABASES"):
             self.rows = [(d, "") for d in self.dbs]

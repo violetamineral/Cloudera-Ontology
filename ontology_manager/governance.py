@@ -344,7 +344,9 @@ class Atlas(Rest):
 
 # ---------------------------------------------------------------- Ranger
 MASKS = {"MASK": "전체 가리기", "MASK_SHOW_LAST_4": "뒤 4자리만 표시", "MASK_SHOW_FIRST_4": "앞 4자리만 표시",
-         "MASK_HASH": "해시값", "MASK_NULL": "NULL", "MASK_DATE_SHOW_YEAR": "날짜는 연도만"}
+         "MASK_HASH": "해시값", "MASK_NULL": "NULL", "MASK_DATE_SHOW_YEAR": "날짜는 연도만",
+         "MASK_NONE": "마스킹 안 함 (원래 값)", "CUSTOM": "직접 입력 (Custom)"}
+AUTO_MASKS = [k for k in MASKS if k not in ("MASK_NONE", "CUSTOM")]     # 원래 값 공개와 직접 쓴 식은 LLM 이 제안하지 않고 사람만 고른다
 KINDS = {"allow": "조회 허용", "deny": "조회 차단", "mask": "마스킹"}
 
 
@@ -383,8 +385,34 @@ def policy_item(rule: dict) -> dict:
     item = {"accesses": [{"type": "hive:select", "isAllowed": True}], "conditions": [], "delegateAdmin": False,
             **{k: list(rule.get(k) or []) for k in ("users", "groups", "roles")}}
     if rule["kind"] == "mask":
-        item["dataMaskInfo"] = {"dataMaskType": f"hive:{rule['mask']}"}
+        item["dataMaskInfo"] = {"dataMaskType": f"hive:{rule['mask']}", **({"valueExpr": rule["expr"].strip()} if rule["mask"] == "CUSTOM" else {})}
     return item
+
+
+def bare(expr: str) -> str:
+    """식에서 따옴표 안의 글자를 뺀 나머지. 닫히지 않은 따옴표는 그대로 남는다."""
+    return re.sub(r"'(?:[^'\\]|\\.)*'|\"(?:[^\"\\]|\\.)*\"", "''", expr, flags=re.S)
+
+
+def check_expr(expr) -> str:
+    """Custom 마스킹 식. 잘못된 식은 대상자의 조회를 통째로 실패시키므로 뻔한 실수를 먼저 거른다."""
+    expr = str(expr or "").strip()
+    if not expr:
+        raise GovError(tr("Custom 마스킹 식을 입력하세요. 컬럼 자리에는 {col} 을 씁니다."))
+    rest = bare(expr)
+    depth = low = 0
+    for c in rest:
+        depth += {"(": 1, ")": -1}.get(c, 0)
+        low = min(low, depth)
+    if len(expr) > 1000 or depth or low or ";" in rest or "--" in rest or "/*" in rest or re.search(r"['\"]", rest.replace("''", "")):
+        raise GovError(tr("Custom 마스킹 식을 확인하세요. 괄호와 따옴표의 짝이 맞아야 하고, 세미콜론과 주석은 쓸 수 없으며, 1000자까지입니다."))
+    return expr
+
+
+def mask_text(item: dict) -> str:
+    info = item.get("dataMaskInfo") or {}
+    t = str(info.get("dataMaskType", "")).split(":")[-1]
+    return f"Custom: {info.get('valueExpr') or ''}" if t == "CUSTOM" else tr(MASKS.get(t, t))
 
 
 ITEM_KEY = {"allow": "policyItems", "deny": "denyPolicyItems", "mask": "dataMaskPolicyItems"}
@@ -399,6 +427,8 @@ def check_rule(rule: dict) -> None:
         raise GovError(tr("{0}: 역할, 그룹, 사용자 중 하나 이상을 고르세요.", rule['tag']))
     if rule["kind"] == "mask" and rule.get("mask") not in MASKS:
         raise GovError(tr("{0}: 마스킹 방식을 고르세요.", rule['tag']))
+    if rule["kind"] == "mask" and rule["mask"] == "CUSTOM":
+        rule["expr"] = check_expr(rule.get("expr"))
 
 
 def plan_policies(rules: list, existing: list, service: str) -> list:
@@ -424,7 +454,10 @@ def plan_policies(rules: list, existing: list, service: str) -> list:
         items = entry[1].setdefault(ITEM_KEY[r["kind"]], [])
         if any(_same(item, i) for i in items):
             continue
-        items.append(item)
+        at = len(items)
+        if r["kind"] == "mask" and r["mask"] == "MASK_NONE":        # 위에서부터 먼저 맞는 항목이 쓰이므로, 예외는 다른 마스킹보다 앞에 둔다
+            at = next((n for n, i in enumerate(items) if (i.get("dataMaskInfo") or {}).get("dataMaskType") != "hive:MASK_NONE"), at)
+        items.insert(at, item)
         if entry[0] == "none":
             entry[0] = "append"
     return [tuple(v) for v in out.values()]
@@ -433,7 +466,7 @@ def plan_policies(rules: list, existing: list, service: str) -> list:
 def _same(a: dict, b: dict) -> bool:
     def norm(i):
         return (*(tuple(sorted(i.get(k) or [])) for k in ("users", "groups", "roles")),
-                tuple(sorted(x["type"] for x in i.get("accesses") or [])), (i.get("dataMaskInfo") or {}).get("dataMaskType"))
+                tuple(sorted(x["type"] for x in i.get("accesses") or [])), *((i.get("dataMaskInfo") or {}).get(k) or "" for k in ("dataMaskType", "valueExpr")))
     return norm(a) == norm(b)
 
 
@@ -447,8 +480,7 @@ def describe(p: dict) -> dict:
             acc = [str(a["type"]).split(":")[-1] for a in i.get("accesses") or [] if a.get("isAllowed", True)]
             what = f"{label} {', '.join(dict.fromkeys(acc))}"
             if key == "dataMaskPolicyItems":
-                t = str((i.get("dataMaskInfo") or {}).get("dataMaskType", "")).split(":")[-1]
-                what = tr("마스킹 ({0})", tr(MASKS.get(t, t)))
+                what = tr("마스킹 ({0})", mask_text(i))
             if key == "rowFilterPolicyItems":
                 what = tr("행 필터 ({0})", (i.get('rowFilterInfo') or {}).get('filterExpr', ''))
             lines.append(f"{what}: {', '.join(who) or tr('없음')}")
@@ -464,8 +496,7 @@ def brief(p: dict) -> dict:
             who = [f"{label} {n}" for k, label in (("roles", tr("역할")), ("groups", tr("그룹")), ("users", tr("사용자"))) for n in i.get(k) or []]
             how = tr(KINDS[kind])
             if kind == "mask":
-                t = str((i.get("dataMaskInfo") or {}).get("dataMaskType", "")).split(":")[-1]
-                how += f" ({tr(MASKS.get(t, t))})"
+                how += f" ({mask_text(i)})"
             lines.append(f"{how}: {', '.join(who) or tr('없음')}")
     return {"id": p.get("id"), "name": p.get("name"), "tag": ", ".join(p["resources"]["tag"].get("values") or []),
             "type": tr("마스킹") if p.get("policyType") == 1 else tr("접근"), "enabled": p.get("isEnabled", True), "items": lines}

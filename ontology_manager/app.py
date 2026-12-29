@@ -710,6 +710,34 @@ def ranger_plan():
     return jsonify(sig=sig, plans=[{"action": a, **gov.brief(p)} for a, p in plans])
 
 
+SAMPLES = {"date": "2026-12-29", "timestamp": "2026-12-29 10:20:30", "boolean": "true"}
+
+
+@app.post("/api/ranger/try")
+def ranger_try():
+    """Custom 마스킹 식을 예시 값 하나로 계산해 본다. 배포한 사람의 권한으로 실행되므로 관리자만, 테이블을 읽지 않는 식만 받는다."""
+    need_admin()
+    d = body()
+    expr, out = gov.check_expr(d.get("expr")), []
+    if re.search(r"\bselect\b", gov.bare(expr), re.I):
+        raise GovError(tr("다른 테이블을 읽는 식은 여기서 시험할 수 없습니다."))
+    kinds = [t for t in dict.fromkeys(str(x).lower().replace(" ", "") for x in (d.get("types") or ["string"])[:50])
+             if re.fullmatch(r"(string|(var)?char\(\d+\)|(tiny|small|big)?int|float|double|decimal(\(\d+,\d+\))?|date|timestamp|boolean)", t)][:6] or ["string"]
+    with Impala(cfg(d.get("conn") or "")) as imp:
+        for t in kinds:
+            base = t.split("(")[0]
+            v = str(d.get("sample") or "")[:200] if base in ("string", "char", "varchar") else SAMPLES.get(base, "12345" if base != "tinyint" else "123")
+            lit = v.replace("\\", "\\\\").replace("'", "\\'")
+            row = {"type": t, "sample": v, "value": None, "result": "", "error": ""}
+            try:
+                got = imp.query("SELECT CAST(x.v AS STRING), typeof(x.v) FROM (SELECT " + expr.replace("{col}", f"CAST('{lit}' AS {t.upper()})") + " AS v) x")[0]
+                row.update(value=got[0], result=str(got[1]).lower())
+            except ImpalaError as e:
+                row["error"] = str(e)[:400]
+            out.append(row)
+    return jsonify(out)
+
+
 @app.post("/api/ranger/apply")
 def ranger_apply():
     d, u = body(), user()

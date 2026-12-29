@@ -24,7 +24,7 @@ Upload documents to map their content to tables and columns. Excel tables are re
 ![Ontology setup screen](docs/images/en-3-setup.jpg)
 
 ### 4. Access control
-For each tag, choose allow, deny or mask and who it applies to. Review it with **Preview**, then apply it as a Ranger tag policy.
+For each tag, choose allow, deny or mask and who it applies to. Every masking option in Cloudera is available, including Custom expressions. Review it with **Preview**, then apply it as a Ranger tag policy.
 
 ![Access control screen](docs/images/en-4-access.jpg)
 

@@ -51,6 +51,7 @@ Loaded source files (HDFS and Ozone) are recorded in Atlas as a `Process` (with 
   If neither can be determined, everyone who can open the app can use them, so be sure to set `ADMIN_USERS`.
 - **Atlas and Ranger** follow the authentication method above. Tokens and passwords are not saved to files.
 - To create Ranger policies, the user needs policy administration permission for the tag service (`cm_tag`).
+- All eight masking options in Cloudera are available (Redact, first/last 4, Hash, Nullify, year only, Unmasked, Custom). Custom is a SQL expression containing `{col}`; administrators can try it on a sample value before applying it. Unmasked goes to the top of the policy. Redact and first/last 4 leave Korean text visible in Impala (checked on 4.5), so use Hash, Nullify or Custom for Korean values.
 
 ## Environment variables (optional)
 

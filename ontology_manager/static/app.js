@@ -349,14 +349,25 @@ async function pagePolicy(box) {
     const addOne = () => { const n = name.value.trim(); if (!n) return; if (!d.principals[kind.value].includes(n) && !d.missing.includes(kind.value)) { toast(T`Ranger 에 없는 ${ids[kind.value]}입니다: ${n}`); return; } if (!r[kind.value].includes(n)) r[kind.value].push(n); name.value = ''; show(); put(prev); };
     fill(); show(); return h('td', { style: 'min-width:260px' }, chips, h('div', { class: 'row', style: 'gap:6px;flex-wrap:nowrap' }, kind, name, dl));
   }
-  function masksFor(tag) {                    // 태그가 붙은 컬럼의 타입에 맞는 마스킹만 보여 준다. 타입을 모르면 모두 보여 준다
-    const types = [w.plan, w.auto].filter(Boolean).flatMap(p => p.tags.filter(t => t.use && t.classification === tag).flatMap(t => p.schema.filter(x => `${x.db}.${x.table}` === t.table).flatMap(x => x.columns.filter(c => !t.column || c.name === t.column).map(c => c.type))));
-    const date = types.filter(t => /^(date|timestamp)/i.test(t)).length;
-    return Object.fromEntries(Object.entries(d.masks).filter(([k]) => !types.length || (k === 'MASK_DATE_SHOW_YEAR' ? date : !k.startsWith('MASK_SHOW_') || date < types.length)));
+  const typesOf = tag => [...new Set([w.plan, w.auto].filter(Boolean).flatMap(p => p.tags.filter(t => t.use && t.classification === tag).flatMap(t => p.schema.filter(x => `${x.db}.${x.table}` === t.table).flatMap(x => x.columns.filter(c => !t.column || c.name === t.column).map(c => c.type.toLowerCase())))))];
+  const family = t => /^(string|varchar|char)/.test(t) ? 'string' : /int$/.test(t) ? 'int' : /^(float|double|decimal)/.test(t) ? 'number' : t;
+  const SAMPLE_EXPR = { [T('한글까지 모두 가리기')]: "regexp_replace({col}, '.', '*')", [T('이름은 첫 글자만 보이기')]: "concat(regexp_extract({col}, '^.', 0), '**')", [T('이메일 아이디 가리기')]: "regexp_replace({col}, '^[^@]+', '***')", [T('전화번호 가운데 가리기')]: "concat(substr({col}, 1, 3), '-****-', substr({col}, -4))", [T('정한 문구로 바꾸기')]: `'${T('비공개')}'`, [T('숫자를 10 단위로 내림')]: 'CAST(floor({col} / 10) * 10 AS INT)' };
+  function custom(r) {                       // Custom 마스킹: 식을 쓰고, 적용하기 전에 예시 값으로 계산해 본다
+    const types = typesOf(r.tag), out = h('div'), ex = h('textarea', { rows: 2, class: 'code', value: r.expr || '', 'aria-label': T('마스킹 식'), placeholder: "regexp_replace({col}, '^[^@]+', '***')", oninput: e => { r.expr = e.target.value; put(prev); put(out); } });
+    const pick = sel({ '': T('예시 넣기'), ...Object.fromEntries(Object.keys(SAMPLE_EXPR).map(k => [k, k])) }, '', v => { if (v) { r.expr = ex.value = SAMPLE_EXPR[v]; pick.value = ''; put(prev); put(out); } }), val = text('010-1234-5678', { 'aria-label': T('예시 값'), title: T('예시 값') });
+    const go = async () => { const q = await api('ranger/try', { expr: r.expr, sample: val.value, types, conn: S.conn }); put(out, q.map(x => x.error ? msg('bad', `${x.type}: ${x.error}`) : h('div', { class: 'tryr' }, h('span', { class: 'code' }, x.sample), ' → ', h('b', { class: 'code' }, x.value === null ? 'NULL' : x.value), h('small', {}, ` ${x.type}`), family(x.type) !== family(x.result) ? msg('warn', T`결과 타입이 ${x.result} 입니다. 컬럼과 같은 ${x.type} 이 되도록 CAST 를 쓰세요.`) : null))); };
+    return h('div', { class: 'cust' }, ex, h('small', {}, T('{col} 자리에 컬럼 값이 들어갑니다. Impala 와 Hive 양쪽에 있는 함수를 쓰세요.')), pick, S.me.admin ? h('div', { class: 'row', style: 'gap:6px;flex-wrap:nowrap' }, val, btn(T('시험'), go, { cls: 'sm', box: out })) : null, out);
+  }
+  function maskCell(r) {
+    const td = h('td', { class: 'mask' });
+    td.draw = () => { const types = typesOf(r.tag), date = types.filter(t => /^(date|timestamp)/.test(t)).length, on = r.kind === 'mask', m = sel(d.masks, r.mask, v => { r.mask = v; put(prev); td.draw(); }); m.disabled = !on;
+      const odd = types.length && (r.mask === 'MASK_DATE_SHOW_YEAR' ? !date : r.mask.startsWith('MASK_SHOW_') && date === types.length);
+      put(td, m, !on ? null : r.mask === 'CUSTOM' ? custom(r) : r.mask === 'MASK_NONE' ? h('small', {}, T('다른 마스킹 규칙에서 빼 줄 대상에게 씁니다. 먼저 쓰이도록 정책 맨 위에 넣습니다.')) : odd ? h('small', { class: 'odd' }, T`이 태그가 붙은 컬럼 타입(${types.join(', ')})에는 맞지 않는 방식입니다.`) : /^MASK(_SHOW_.*)?$/.test(r.mask) && (!types.length || types.some(t => family(t) === 'string')) ? h('small', { class: 'odd' }, T('영문과 숫자만 가립니다. Impala 에서 한글은 그대로 보이므로, 한글 값이면 해시값, NULL, Custom 중에서 고르세요.')) : null); };
+    td.draw(); return td;
   }
   function draw() {
-    put(prev); put(area, table([T('태그'), T('정책'), T('마스킹 방식'), T('대상'), T('근거'), ''], rows.map((r, i) => { const fit = masksFor(r.tag); if (!fit[r.mask]) r.mask = 'MASK'; const m = sel(fit, r.mask, v => { r.mask = v; put(prev); }); m.disabled = r.kind !== 'mask';
-      return [sel({ '': T('(선택)'), ...Object.fromEntries(tags.map(t => [t, t])) }, r.tag, v => { r.tag = v; draw(); }), sel(d.kinds, r.kind, v => { r.kind = v; m.disabled = v !== 'mask'; put(prev); }), m, who(r), h('td', { class: 'quote' }, r.hint), btn(T('빼기'), () => { rows.splice(i, 1); draw(); }, { cls: 'sm' })]; })));
+    put(prev); put(area, table([T('태그'), T('정책'), T('마스킹 방식'), T('대상'), T('근거'), ''], rows.map((r, i) => { if (!d.masks[r.mask]) r.mask = 'MASK'; const m = maskCell(r);
+      return [sel({ '': T('(선택)'), ...Object.fromEntries(tags.map(t => [t, t])) }, r.tag, v => { r.tag = v; draw(); }), sel(d.kinds, r.kind, v => { r.kind = v; put(prev); m.draw(); }), m, who(r), h('td', { class: 'quote' }, r.hint), btn(T('빼기'), () => { rows.splice(i, 1); draw(); }, { cls: 'sm' })]; })));
   }
   draw();
   const lines = p => p.items.map(x => h('div', {}, x));
@@ -366,7 +377,7 @@ async function pagePolicy(box) {
     h('div', { class: 'next', style: 'margin-bottom:14px' }, btn(T('미리 보기'), async () => {
       const rules = rows.map(({ hint, ...r }) => r); if (!rules.length) throw new Error(T('규칙을 추가하세요.'));
       const r = await api('ranger/plan', { rules }), act = { create: T('새 정책'), append: T('기존 정책에 추가'), none: T('변경 없음') };
-      put(prev, card(T('2. 적용할 정책'), [r.plans.some(p => p.action === 'append') ? msg('warn', T('이미 있는 정책에 항목을 더합니다. 기존 항목은 그대로 둡니다.')) : null, table([T('처리'), T('정책'), T('태그'), T('종류'), T('적용 후 내용')], r.plans.map(p => [badge(act[p.action]), p.name, h('td', { class: 'code' }, p.tag), p.type, h('td', {}, lines(p))])),
+      put(prev, card(T('2. 적용할 정책'), [r.plans.some(p => p.action === 'append') ? msg('warn', T('이미 있는 정책에 항목을 더합니다. 기존 항목은 그대로 둡니다.')) : null, rules.some(x => x.kind === 'mask') ? h('p', { class: 'lead' }, T('한 사람이 여러 마스킹 항목에 해당하면 위에 있는 항목이 쓰입니다.')) : null, table([T('처리'), T('정책'), T('태그'), T('종류'), T('적용 후 내용')], r.plans.map(p => [badge(act[p.action]), p.name, h('td', { class: 'code' }, p.tag), p.type, h('td', {}, lines(p))])),
         h('div', { class: 'next' }, btn(T('Ranger 에 적용'), async () => { const q = await api('ranger/apply', { rules, sig: r.sig, work: w.id }); await reload(); const bad = q.results.filter(x => x.status === '실패').length;
           put(prev, card(T('적용 결과'), [msg(bad ? 'bad' : 'ok', bad ? T`${bad}건이 실패했습니다.` : T('정책을 적용했습니다. 실제 반영까지 1분쯤 걸릴 수 있습니다.')), table([T('상태'), T('정책'), T('태그'), T('내용')], q.results.map(x => [badge(x.status), x.name, h('td', { class: 'code' }, x.tag), x.message || lines(x)])), h('div', { class: 'next' }, btn(T('다음: 온톨로지 그래프'), () => go('graph', 'view'), { cls: 'pri' }))])); }, { cls: 'pri', box: prev, disabled: r.plans.every(p => p.action === 'none') }))]));
     }, { cls: 'pri', box: prev })), prev);
