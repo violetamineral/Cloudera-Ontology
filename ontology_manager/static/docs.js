@@ -8,7 +8,7 @@ const docResults = (title, list) => card(title, table([T('상태'), T('문서'),
 function dlsBox(d, changed) {                 // 문서 단위 권한이 실제로 켜져 있는지 확인
   const o = h('div');
   const why = s => s.on || !('ranger' in s) ? null : h('ul', { class: 'why' }, s.user ? h('li', {}, T`OpenSearch 가 알아본 계정: ${s.user}`, BYPASS.includes(s.user) ? T(' - 문서 권한을 항상 건너뛰는 계정입니다. 다른 계정을 쓰세요.') : '') : null,
-    h('li', {}, s.ranger === null ? T('이 계정으로는 플러그인 목록을 볼 수 없습니다. OpenSearch 관리자에게 Ranger 플러그인이 있는지 물어보세요.') : s.ranger ? T('Ranger 플러그인은 설치되어 있습니다. 이 계정에 Ranger 역할이 하나도 없으면 걸러지지 않을 수 있으니, 역할을 하나 준 뒤 다시 확인하세요.') : T('Ranger 플러그인이 설치되어 있지 않습니다. 모든 OpenSearch 노드에 설치해야 문서 권한이 걸립니다.')));
+    h('li', {}, s.ranger === null ? T('이 계정으로는 플러그인 목록을 볼 수 없습니다. OpenSearch 관리자에게 Ranger 플러그인이 있는지 물어보세요.') : s.ranger ? T('Ranger 플러그인은 설치되어 있습니다. Ranger 의 OpenSearch 서비스에 Document Level Security 탭이 있으면 docs_* 인덱스의 정책이 있는지 확인하세요. 이 계정에 Ranger 역할이 하나도 없어도 걸러지지 않을 수 있습니다.') : T('Ranger 플러그인이 설치되어 있지 않습니다. 모든 OpenSearch 노드에 설치해야 문서 권한이 걸립니다.')));
   const draw = s => put(o, s ? msg(s.on ? 'ok' : 'warn', s.on ? T('문서 단위 권한이 적용되고 있습니다. 볼 수 없는 역할로 넣은 확인용 문서가 검색되지 않았습니다.')
     : T('문서 단위 권한이 적용되지 않습니다. 볼 수 없어야 할 확인용 문서가 검색되었습니다. OpenSearch 에 Ranger 플러그인이 켜져 있는지, 앱 계정이 관리 계정(admin 등)은 아닌지 확인하세요.'), why(s))
     : msg('warn', T('문서 단위 권한이 켜져 있는지 아직 확인하지 않았습니다.')));

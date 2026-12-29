@@ -416,8 +416,8 @@ def note_exists(st, path: str) -> bool:
 
 def wrong(c: V.Search, rec: dict) -> int:
     ids = V.ids_of(rec)
-    got = c.roles_of(ids)
-    return sum(sorted(got.get(i) or []) != sorted(rec["roles"]) for i in ids)
+    got = c.roles_of(ids)               # 저장은 _bulk 응답으로 이미 확인했다. 앱 계정이 볼 수 없어 빠진 것은 틀린 것으로 세지 않는다
+    return sum(sorted(got[i]) != sorted(rec["roles"]) for i in ids if i in got)
 
 
 def install(mod) -> None:
@@ -684,8 +684,12 @@ def install(mod) -> None:
     @app.post("/api/docs/check")
     def docs_check():
         admin()
-        url = A.conf()["docs"]["url"]
-        DLS[url] = client().enforced()
+        s = A.conf()
+        url, roles = s["docs"]["url"], sorted({r for v in s["doc_classes"].values() for r in v})
+        if not roles:
+            raise GovError(tr("먼저 등급마다 볼 수 있는 역할을 정하세요."))
+        DLS.pop(url, None)              # 확인하다 실패하면 예전 결과를 남기지 않는다
+        DLS[url] = client().enforced(roles)
         return jsonify(DLS[url])
 
     @app.post("/api/docs/search")

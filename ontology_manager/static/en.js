@@ -694,7 +694,7 @@ const EN = {
  "OpenSearch 가 알아본 계정: {0}": "Account seen by OpenSearch: {0}",
  " - 문서 권한을 항상 건너뛰는 계정입니다. 다른 계정을 쓰세요.": " - this account always bypasses document access control. Use another account.",
  "이 계정으로는 플러그인 목록을 볼 수 없습니다. OpenSearch 관리자에게 Ranger 플러그인이 있는지 물어보세요.": "This account cannot list the plugins. Ask the OpenSearch administrator whether the Ranger plugin is installed.",
- "Ranger 플러그인은 설치되어 있습니다. 이 계정에 Ranger 역할이 하나도 없으면 걸러지지 않을 수 있으니, 역할을 하나 준 뒤 다시 확인하세요.": "The Ranger plugin is installed. Filtering may not happen for an account with no Ranger role, so give it a role and check again.",
+ "Ranger 플러그인은 설치되어 있습니다. Ranger 의 OpenSearch 서비스에 Document Level Security 탭이 있으면 docs_* 인덱스의 정책이 있는지 확인하세요. 이 계정에 Ranger 역할이 하나도 없어도 걸러지지 않을 수 있습니다.": "The Ranger plugin is installed. If the OpenSearch service in Ranger has a Document Level Security tab, check that it has a policy for the docs_* indexes. Documents may also not be filtered if this account has no Ranger role.",
  "Ranger 플러그인이 설치되어 있지 않습니다. 모든 OpenSearch 노드에 설치해야 문서 권한이 걸립니다.": "The Ranger plugin is not installed. It must be installed on every OpenSearch node for document access control to work.",
  "원본 폴더": "Source file folder",
  "/볼륨/버킷/unstructured": "/volume/bucket/unstructured",

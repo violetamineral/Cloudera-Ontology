@@ -1,7 +1,7 @@
 """OpenSearch(Semantic Search) 저장과 임베딩 호출. 문서마다 볼 수 있는 역할(ranger_role)을 함께 저장한다.
 
-문서 단위 권한은 OpenSearch 의 _search 와 _count 에만 걸린다. 그래서 화면에 내용을 돌려줄 때는 반드시 _search 를 쓰고,
-_mget 은 저장이 잘 되었는지 확인하는 데에만 쓴다 (내용은 돌려주지 않는다)."""
+화면에 내용을 돌려줄 때는 문서 단위 권한이 반드시 걸리는 _search 만 쓴다. _mget 은 저장된 역할을 확인하는 데에만 쓴다.
+_mget 에도 권한이 걸리는 버전이 있어, 앱 계정이 볼 수 없는 문서는 저장되어 있어도 빠질 수 있다."""
 from __future__ import annotations
 
 import base64
@@ -345,20 +345,23 @@ class Search(Rest):
             pass
         return out
 
-    def enforced(self) -> dict:
-        """아무도 갖지 않는 역할로 문서를 하나 넣고, 이 계정으로 검색되는지 본다. 검색되면 문서 단위 권한이 꺼져 있는 것이다."""
-        name, i, role = PREFIX + "om_probe", uuid.uuid4().hex, NOBODY + uuid.uuid4().hex[:8]
+    def enforced(self, roles: list) -> dict:
+        """확인용 문서를 둘 넣고 이 계정으로 검색한다. 하나는 아무도 갖지 않는 역할, 하나는 등급에 정한 역할(roles)이다.
+        앞의 것이 검색되면 권한이 꺼진 것이고, 뒤의 것만 검색되면 켜진 것이다. 둘 다 안 보이면 켜졌다고 하지 않는다."""
+        name, i, ok = PREFIX + "om_probe", uuid.uuid4().hex, uuid.uuid4().hex
         if not self.index(name):
             self.call("PUT", f"/{name}", body={"settings": {"index": {"number_of_shards": 1}}, "mappings": {"dynamic": False, "properties": {ROLE: {"type": "keyword"}}}})
         try:
-            bad = self.bulk([("index", name, i, {ROLE: [role]})])
-            if bad or self.roles_of([(name, i)]).get((name, i)) != [role]:
-                raise GovError(tr("확인용 문서를 저장하지 못했습니다. {0}", bad[0][1] if bad else ''))
-            d = self.call("POST", f"/{name}/_search", body={"size": 1, "query": {"ids": {"values": [i]}}}) or {}
-            return {"on": not (d.get("hits") or {}).get("hits"), "at": time.time(), **self.whoami()}
+            bad = self.bulk([("index", name, i, {ROLE: [NOBODY + uuid.uuid4().hex[:8]]}), ("index", name, ok, {ROLE: roles})])
+            if bad:
+                raise GovError(tr("확인용 문서를 저장하지 못했습니다. {0}", bad[0][1]))
+            seen = {h["_id"] for h in self._hits(name, {"ids": {"values": [i, ok]}}, 2, False)}
+            if not seen:
+                raise GovError(tr("앱 계정이 볼 수 있어야 할 확인용 문서도 검색되지 않습니다. 앱 계정에 다음 역할을 주고, Ranger 의 문서 권한 정책에 이 역할이 있는지 확인하세요: {0}", ", ".join(roles)))
+            return {"on": i not in seen, "at": time.time(), **self.whoami()}
         finally:
             try:
-                self.bulk([("delete", name, i, None)])
+                self.bulk([("delete", name, x, None) for x in (i, ok)])
             except GovError:
                 pass
 

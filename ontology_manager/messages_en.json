@@ -290,6 +290,8 @@
  "{0} 은 다른 임베딩 설정({1}, {2}차원)으로 만들었습니다. 새 인덱스를 쓰세요.": "{0} was created with a different embedding setup ({1}, {2} dimensions). Use a new index.",
  "{0}_images 에 권한 필드가 없습니다. 다른 이름을 쓰세요.": "{0}_images has no access field. Use another name.",
  "확인용 문서를 저장하지 못했습니다. {0}": "Could not save the test document. {0}",
+ "앱 계정이 볼 수 있어야 할 확인용 문서도 검색되지 않습니다. 앱 계정에 다음 역할을 주고, Ranger 의 문서 권한 정책에 이 역할이 있는지 확인하세요: {0}": "The app account cannot find a test document it should be able to see. Give the app account these roles and check that the document-level policy in Ranger includes them: {0}",
+ "먼저 등급마다 볼 수 있는 역할을 정하세요.": "First choose which roles can see each class.",
  "문서 목록 파일을 읽을 수 없습니다: {0}": "Cannot read the document list file: {0}",
  "로그인 사용자 정보가 없습니다. Cloudera AI 의 앱 주소로 접속하세요.": "There is no logged-in user. Open the app from its Cloudera AI address.",
  "이 작업은 앱 관리자만 할 수 있습니다.": "Only app administrators can do this.",

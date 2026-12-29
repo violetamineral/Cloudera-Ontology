@@ -21,6 +21,7 @@ def vector(t, dim=64):
 class Search:
     def __init__(self):
         self.idx, self.docs, self.calls, self.inputs = {}, {}, [], []
+        self.mget_dls = True             # 실제 CSS 3.6 처럼 _mget 에도 문서 권한이 걸린다
         self.dls, self.roles, self.dim, self.fail_ids = True, ["doc_public", "doc_secret"], 64, lambda op, i: False
         self.pictures, self.reranks, self.plugins = {}, [], ("nori", "icu")
         self.rerank = lambda b: (200, {"results": [{"index": i, "relevance_score": sum(x * y for x, y in zip(vector(b["query"]), vector(t)))} for i, t in enumerate(b["documents"])]})
@@ -122,6 +123,8 @@ class Search:
             out = []
             for d in json.loads(raw)["docs"]:
                 s = self.docs.get(d["_index"], {}).get(d["_id"])
+                if s and self.mget_dls and not self.seen(s):
+                    s = None
                 out.append({**d, "found": s is not None, **({"_source": {"ranger_role": s.get("ranger_role")}} if s else {})})
             return 200, {"docs": out}
         ix, _, rest = p.strip("/").partition("/")

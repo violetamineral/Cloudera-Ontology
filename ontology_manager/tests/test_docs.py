@@ -128,6 +128,14 @@ def test_dls_check_and_confirmation(docs):
     docs.put({"b.txt": "가나다".encode()}, code=400, confirm=False)
 
 
+def test_dls_check_needs_a_visible_document_too(docs):
+    docs.os.roles = []                                   # 아무것도 안 보이는 것을 '권한이 켜졌다'고 하면 안 된다
+    assert "doc_public, doc_secret" in docs("docs/check", {}, code=400)["error"]
+    assert docs("docs")["dls"] is None and not docs.os.docs["docs_om_probe"]
+    docs.os.roles, docs.os.mget_dls = ["doc_public"], False
+    assert docs("docs/check", {})["on"] is True
+
+
 def test_role_simulation(docs):
     docs.os.dls = False
     docs.put({"p.txt": "공개 안내문".encode()}, cls="공개")
