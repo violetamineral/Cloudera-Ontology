@@ -1,0 +1,20 @@
+name: Apply update
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/apply-update.yml']
+permissions:
+  contents: write
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          echo "7222bd5ea9796e08bc5c682e5c5a6644df12668b4e38007307063b185f36b031  ontology_update_3.zip" | sha256sum -c
+          unzip -o ontology_update_3.zip
+          git rm -q --cached ontology_update_3.zip && rm ontology_update_3.zip
+          git rm -q docs/images/{ko,en}-{4-graph,5-detail,6-access}.jpg
+          git add -A
+          git -c user.name=Sohee -c user.email=68264480+violetamineral@users.noreply.github.com commit -m "OpenSearch private CA trust, term highlight, lineage flow, README screens"
+          git push
