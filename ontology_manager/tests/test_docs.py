@@ -1,7 +1,9 @@
 import io
+import json
 import zipfile
 
 import pytest
+import requests
 
 import doc_extract as X
 import fake_search
@@ -134,6 +136,19 @@ def test_dls_check_needs_a_visible_document_too(docs):
     assert docs("docs")["dls"] is None and not docs.os.docs["docs_om_probe"]
     docs.os.roles, docs.os.mget_dls = ["doc_public"], False
     assert docs("docs/check", {})["on"] is True
+
+
+def test_server_error_without_reason_shows_its_type():
+    import vectors as V
+    def msg(body):
+        r = requests.Response()
+        r.status_code, r._content = 500, json.dumps(body).encode()
+        return V.Search._message(r)
+    npe = {"type": "null_pointer_exception", "reason": None}
+    assert msg({"error": {**npe, "root_cause": [npe]}, "status": 500}) == "null_pointer_exception"
+    assert msg({"error": {**npe, "caused_by": {"type": "x", "reason": "why"}}}) == "null_pointer_exception / x: why"
+    assert msg({"error": {"type": "a", "reason": "plain", "root_cause": [{"type": "a", "reason": "plain"}]}}) == "plain"
+    assert "Server Error" in msg({"servlet": "s", "message": "Server Error", "status": "500"})
 
 
 def test_role_simulation(docs):

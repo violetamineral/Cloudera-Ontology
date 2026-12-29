@@ -186,11 +186,21 @@ class Search(Rest):
 
     @staticmethod
     def _message(r) -> str:
+        """이유가 비어 있는 서버 오류도 있어, 그때는 오류 종류와 바깥 원인을, 그것도 없으면 응답 원문을 보여 준다."""
         try:
-            e = r.json().get("error")
-            return str(e.get("reason") if isinstance(e, dict) else e)[:400]
+            e, out = r.json().get("error"), []
+            if isinstance(e, str):
+                return e[:400]
+            for x in [e, *(e.get("root_cause") or []), e.get("caused_by")]:
+                while isinstance(x, dict):
+                    t = ": ".join(str(x[k]) for k in ("type", "reason") if x.get(k))
+                    out += [t] if t and t not in out else []
+                    x = x.get("caused_by")
+            if e.get("reason") and len(out) < 2:
+                return str(e["reason"])[:400]
+            return (" / ".join(out) or r.text)[:600]
         except (ValueError, AttributeError):
-            return Rest._message(r)
+            return Rest._message(r) or r.text[:400]
 
     def index(self, name: str) -> dict | None:
         d = self.call("GET", f"/{name}", ok=(404,))
