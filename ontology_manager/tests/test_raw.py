@@ -181,3 +181,14 @@ def test_raw_admin_only(docs):  # noqa: F811
     other = docs.new("kim")
     for p, b in (("docs/dirs", {}), ("docs/raw", None), ("docs/raw", {}), ("docs/raw/sync", {})):
         assert other.raw(p, b).status_code == 403, p
+
+
+def test_ls_without_group():
+    from hdfs import LS
+    for line, want in (("drwxrwxrwx   - prashant.singh          0 2023-11-09 11:52 ofs://o3service1/lake", ("d", "prashant.singh", "0", "ofs://o3service1/lake")),
+                       ("drwxr-xr-x   - soheepark soheepark          0 2025-06-16 23:35 /user/soheepark/a b", ("d", "soheepark", "0", "/user/soheepark/a b")),
+                       ("-rw-r--r--   3 me domain users         12 2025-06-16 23:35 /x/2024-01-01 10:00 r.txt", ("-", "me", "12", "/x/2024-01-01 10:00 r.txt")),
+                       ("drwxrwxrwt+  - hdfs supergroup          0 2026-12-29 06:04 /tmp", ("d", "hdfs", "0", "/tmp"))):
+        m = LS.fullmatch(line)
+        assert m and (m[1], m[2], m[3], m[6]) == want
+    assert not LS.fullmatch("Found 4 items")

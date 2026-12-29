@@ -43,6 +43,9 @@ def safe_filename(name: str) -> str:
     return n or "upload"
 
 
+LS = re.compile(r"([d-])\S{9}\S?\s+\S+\s+(\S+)(?:\s+\S.*?)?\s+(\d+)\s+(\d{4}-\d\d-\d\d)\s+(\d\d:\d\d)\s+(\S.*)")     # Ozone 볼륨은 그룹이 비어 있다
+
+
 class CliHdfs:
     label = "hdfs CLI"
     prefix = ""
@@ -92,10 +95,10 @@ class CliHdfs:
         _, out = self._run("-ls", self.uri(path))
         rows = []
         for line in out.splitlines():
-            p = line.split(None, 7)
-            if len(p) == 8:
-                rows.append({"이름": posixpath.basename(p[7]) + ("/" if p[0][0] == "d" else ""),
-                             "크기": int(p[4]), "수정 시각": f"{p[5]} {p[6]}"})
+            m = LS.fullmatch(line)
+            if m:
+                rows.append({"이름": posixpath.basename(m[6]) + ("/" if m[1] == "d" else ""),
+                             "크기": int(m[3]), "수정 시각": f"{m[4]} {m[5]}"})
         return rows
 
     def delete_dir(self, path: str) -> None:
@@ -103,8 +106,7 @@ class CliHdfs:
 
     def owner(self, path: str) -> str:
         _, out = self._run("-ls", "-d", self.uri(path))
-        rows = [x.split(None, 7) for x in out.splitlines() if x[:1] in "d-"]
-        return rows[0][2] if rows and len(rows[0]) == 8 else ""
+        return next((m[2] for m in map(LS.fullmatch, out.splitlines()) if m), "")
 
     def move(self, src: str, dst: str) -> None:
         self._run("-mv", self.uri(src), self.uri(dst))
