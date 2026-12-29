@@ -386,13 +386,13 @@ async function pageAdvanced(box) {
 }
 async function pageSettings(box, part) {
   const d = await api('settings'), s = d.settings, ro = !d.editable;
-  const save = async (p, m) => { await api('settings', p); S.me = await api('me'); if (!S.me.conns.includes(S.conn)) S.conn = S.me.conn; dbCache = null; delete PAGES['load/bulk']; delete PAGES['load/single']; toast(m || T('저장했습니다')); go('admin', part); };
+  const save = async (p, m, then) => { await api('settings', p); if (then) await then(); S.me = await api('me'); if (!S.me.conns.includes(S.conn)) S.conn = S.me.conn; dbCache = null; delete PAGES['load/bulk']; delete PAGES['load/single']; toast(m || T('저장했습니다')); go('admin', part); };
   const probe = async (o, what, extra) => { put(o, h('span', { class: 'spin' })); try { const r = await api('test', { what, ...extra }); put(o, h('span', { class: 'tag ok' }, T('정상')), r.message); } catch (e) { put(o, h('span', { class: 'tag bad' }, T('실패')), e.message); } };
   const tester = (what, label, extra) => { const o = h('span', { class: 'result' }); return h('div', { class: 'test' }, btn(label || T('연결 테스트'), () => probe(o, what, extra)), o); };
   const lines = (sec, defs) => {               // 자주 안 쓰는 항목(adv)은 접어 둔다
     const i = Object.fromEntries(defs.map(([k, , o]) => [k, o && o.opts ? sel(o.opts, s[sec][k]) : text(s[sec][k], { placeholder: o && o.ph })])); Object.values(i).forEach(x => x.disabled = ro);
     const row = ([k, l, o]) => h('label', { class: 'line' }, h('span', {}, l), h('span', {}, i[k], o && o.help ? h('small', {}, o.help) : null)), rest = defs.filter(x => x[2] && x[2].adv);
-    return { el: [defs.filter(x => !rest.includes(x)).map(row), rest.length ? more(T('세부 옵션'), h('div', { class: 'form', style: 'margin-top:10px' }, rest.map(row))) : null], get: () => ({ [sec]: Object.fromEntries(Object.entries(i).map(([k, x]) => [k, x.value])) }) };
+    return { el: [defs.filter(x => !rest.includes(x)).map(row), rest.length ? more(T('세부 옵션'), h('div', { class: 'form', style: 'margin-top:10px' }, rest.map(row))) : null], input: i, get: () => ({ [sec]: Object.fromEntries(Object.entries(i).map(([k, x]) => [k, x.value])) }) };
   };
   const saver = (...parts) => { const err = h('div'); return [err, h('div', { class: 'next' }, btn(T('저장'), () => save(Object.assign({}, ...parts.map(p => p.get()))), { cls: 'pri', box: err, disabled: ro }))]; };
   const form = (sec, defs) => { const l = lines(sec, defs); return h('div', { class: 'form' }, l.el, saver(l)); };
@@ -415,7 +415,7 @@ async function pageSettings(box, part) {
         card(T('기본값'), h('div', { class: 'form' }, h('label', { class: 'line' }, h('span', {}, T('기본 Impala 연결')), h('span', {}, conn)), h('label', { class: 'line' }, h('span', {}, T('기본 DB')), h('span', {}, db)), err, h('div', { class: 'next' }, btn(T('저장'), () => save({ default_impala: conn.value, default_db: db.value.trim().toLowerCase() || 'default' }), { cls: 'pri', box: err, disabled: ro })))),
         s.llm.base_url ? llmKey() : null];
     },
-    docs: () => docsSettings(d, ro, form, tester),
+    docs: () => docsSettings(d, ro, lines, save, tester),
     impala() {
       const addBox = h('div'), have = s.impala.map(p => p.name), sdb = text(s.staging_db, { placeholder: T('비우면 대상 DB'), disabled: ro });
       const conns = s.impala.length ? s.impala.map(p => { const pw = h('input', { type: 'password', autocomplete: 'off', placeholder: T('비밀번호') }), base = p.name === s.default_impala;

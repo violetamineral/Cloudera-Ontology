@@ -69,6 +69,7 @@ Settings and task records are saved in `~/.ontology_manager/`.
 Extracts text and images from PDF, Word, PowerPoint, Hangul (HWPX), TXT and MD files, saves them with embeddings in OpenSearch (Cloudera Semantic Search), and sets the Ranger roles that can view each document. Only app administrators (`ADMIN_USERS` and the project owner) can use this.
 
 - Preparation: connect OpenSearch and the embedding endpoint in Admin > Advanced settings > Document search, then set the roles for each level in Access control > Document access.
+- Certificate: if OpenSearch uses its own CA, as another cluster does, select 'Check server certificate', compare the CA fingerprint and trust it. The CA is used only for the OpenSearch connection.
 - Access: roles are saved in the `ranger_role` field used by document-level access control in 7.3.2 (Technical Preview). A document with no role is visible to everyone, so it is not saved. The Ranger plugin in OpenSearch does the actual blocking; use 'Check access control' to see whether it is on.
 - Search: keyword (BM25), text vector and image vector searches run separately and are merged by rank (RRF). If a reranker is set, the top candidates are sorted again. Image vectors are used only when the question mentions a photo, picture or drawing; image and text results then alternate.
 - Indexing: uses the nori and ICU plugins when available, otherwise two-character pieces. Codes such as `RJ-104` are indexed whole in `text.ident`.

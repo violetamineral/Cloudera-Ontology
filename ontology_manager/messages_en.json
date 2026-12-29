@@ -360,5 +360,13 @@
  "관련 있는 글 {0}, 관련 없는 글 {1}": "Related text {0}, unrelated text {1}",
  "{0}: 이미지 임베딩 {1}/{2}": "{0}: image embedding {1}/{2}",
  "OpenSearch 에 nori 플러그인이 없어 한국어를 두 글자씩 나눠 색인했습니다.": "OpenSearch has no nori plugin, so Korean text was indexed in two-character pieces.",
- "리랭커를 쓰지 못해 순위 결합 결과를 보여 줍니다: {0}": "The reranker is unavailable, so these are the rank fusion results: {0}"
+ "리랭커를 쓰지 못해 순위 결합 결과를 보여 줍니다: {0}": "The reranker is unavailable, so these are the rank fusion results: {0}",
+ "서버에 연결할 수 없습니다: {0}": "Could not connect to the server: {0}",
+ "{0} 서버의 인증서를 신뢰할 수 없습니다. 관리 화면에 CA 인증서 파일을 지정하세요.": "The {0} server certificate is not trusted. Set a CA certificate file in Admin.",
+ "OpenSearch 서버의 인증서를 아직 신뢰하지 않습니다. 관리 > 문서 검색 에서 '서버 인증서 확인' 을 누르세요.": "The OpenSearch server certificate is not trusted yet. In Admin > Document search, select 'Check server certificate'.",
+ "OpenSearch 주소를 https:// 로 저장한 뒤 확인하세요.": "Save an https:// OpenSearch address first.",
+ "그사이 OpenSearch 주소가 바뀌었습니다. 다시 확인하세요.": "The OpenSearch address has changed. Check again.",
+ "서버가 인증서를 보내지 않았습니다.": "The server sent no certificate.",
+ "그사이 서버의 인증서가 바뀌었습니다. 다시 확인하세요.": "The server certificate has changed. Check again.",
+ "이 CA 를 등록해도 인증서가 맞지 않습니다: {0}": "The certificate still does not verify with this CA: {0}"
 }

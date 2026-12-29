@@ -312,3 +312,82 @@ def test_other_model_server_gets_only_its_own_token(docs):
     assert ask("https://other.example/v1") == ("m", False)
     docs("settings", {"docs": {"rerank_url": "https://third.example/v1"}})
     assert "docs:model_token" not in docs.A.SECRETS
+
+
+@pytest.fixture
+def private_tls(tmp_path):
+    """Cloudera Manager 처럼 자체 CA 로 서명한 https 서버. CA 를 함께 보낸다"""
+    import shutil
+    import ssl
+    import subprocess
+    import threading
+    from http.server import BaseHTTPRequestHandler, HTTPServer
+    if not shutil.which("openssl"):
+        pytest.skip("openssl 없음")
+    seen, made = [], []
+
+    def start(host="localhost"):
+        d = tmp_path / str(len(made))
+        d.mkdir()
+        run = lambda *a: subprocess.run(["openssl", *a], cwd=d, check=True, capture_output=True)  # noqa: E731
+        (d / "san").write_text(f"subjectAltName=DNS:{host}\n")
+        run("req", "-x509", "-newkey", "rsa:2048", "-nodes", "-keyout", "ca.key", "-out", "ca.pem", "-days", "9", "-subj", "/CN=SCM Local CA", "-addext", "keyUsage=critical,keyCertSign,cRLSign")
+        run("req", "-newkey", "rsa:2048", "-nodes", "-keyout", "k.pem", "-out", "s.csr", "-subj", f"/CN={host}")
+        run("x509", "-req", "-in", "s.csr", "-CA", "ca.pem", "-CAkey", "ca.key", "-CAcreateserial", "-days", "9", "-out", "s.pem", "-extfile", "san")
+        (d / "chain.pem").write_text((d / "s.pem").read_text() + (d / "ca.pem").read_text())
+
+        class H(BaseHTTPRequestHandler):
+            def log_message(self, *a):
+                pass
+
+            def do_GET(self):
+                seen.append(self.headers.get("Authorization"))
+                b = b'{"version":{"distribution":"opensearch","number":"2.19"}}'
+                self.send_response(200)
+                self.send_header("Content-Length", str(len(b)))
+                self.end_headers()
+                self.wfile.write(b)
+        srv = HTTPServer(("127.0.0.1", 0), H)
+        srv.handle_error = lambda *a: None
+        ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        ctx.load_cert_chain(d / "chain.pem", d / "k.pem")
+        srv.socket = ctx.wrap_socket(srv.socket, server_side=True)
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        made.append(srv)
+        return f"https://localhost:{srv.server_port}"
+    yield start, seen
+    for x in made:
+        x.shutdown()
+
+
+def test_private_ca_is_trusted_only_after_admin_confirms(docs, private_tls):
+    start, seen = private_tls
+    docs("settings", {"docs": {"url": start()}})
+    docs("secret", {"key": "docs:password", "value": "ospw"})
+    assert "서버 인증서 확인" in docs("test", {"what": "docs"}, 400)["error"]
+    c = docs("docs/cert", {})
+    assert c["problem"] and not c["added"] and c["server"]["issuer"] == c["ca"]["subject"] == "SCM Local CA" and "pem" not in c["ca"]
+    assert "바뀌었습니다" in docs("docs/cert", {"trust": "00"}, 400)["error"]
+    docs("settings", {"docs": {"ca": "-----BEGIN CERTIFICATE-----"}})            # 설정 저장으로는 CA 를 넣지 못한다
+    assert docs.A.conf()["docs"]["ca"] == "" and not seen                       # 신뢰하기 전에는 비밀번호가 나가지 않는다
+    c = docs("docs/cert", {"trust": c["ca"]["sha256"]})
+    assert not c["problem"] and c["added"]
+    assert docs("test", {"what": "docs"})["message"] == "opensearch 2.19" and len(seen) == 1
+    docs("settings", {"docs": {"user": "other"}})
+    assert docs.A.conf()["docs"]["ca"]
+    assert docs("docs/cert", {"forget": True})["problem"]
+    assert "서버 인증서 확인" in docs("test", {"what": "docs"}, 400)["error"]
+    docs("docs/cert", {"trust": c["ca"]["sha256"]})
+    docs("settings", {"docs": {"url": start()}})                                # 다른 서버로 바꾸면 CA 도 지운다
+    assert docs.A.conf()["docs"]["ca"] == ""
+
+
+def test_wrong_host_certificate_is_not_accepted(docs, private_tls):
+    docs("settings", {"docs": {"url": private_tls[0]("elsewhere.example")}})
+    c = docs("docs/cert", {})
+    assert "맞지 않습니다" in docs("docs/cert", {"trust": c["ca"]["sha256"]}, 400)["error"] and docs.A.conf()["docs"]["ca"] == ""
+
+
+def test_only_admin_sees_certificate(docs, monkeypatch):
+    monkeypatch.setenv("ADMIN_USERS", "boss")
+    docs("docs/cert", {}, 403)

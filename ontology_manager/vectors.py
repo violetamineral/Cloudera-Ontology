@@ -181,6 +181,9 @@ def weave(pics: list, words: list) -> list:
 class Search(Rest):
     name = "OpenSearch"
 
+    def _untrusted(self) -> str:
+        return tr("OpenSearch 서버의 인증서를 아직 신뢰하지 않습니다. 관리 > 문서 검색 에서 '서버 인증서 확인' 을 누르세요.")
+
     @staticmethod
     def _message(r) -> str:
         try:

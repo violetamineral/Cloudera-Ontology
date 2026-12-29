@@ -92,16 +92,26 @@ async function pageDocAccess(box) {
     card(T('3. 권한 확인'), [dlsBox(d), h('div', { class: 'row', style: 'margin-top:14px' }, field(T('찾을 내용'), q, true), field(T('인덱스'), idx), field(T('누구로'), as), find), res]));
 }
 
-function docsSettings(d, ro, form, tester) {
-  const s = d.settings, st = d.docs_status, err = h('div'), secret = () => h('input', { type: 'password', autocomplete: 'off', disabled: ro }), has = x => x ? T`지금 값: ${x}. 바꿀 때만 입력하세요.` : T('아직 없습니다.');
-  const line = (l, i, help) => h('label', { class: 'line' }, h('span', {}, l), h('span', {}, i, h('small', {}, help))), pw = secret(), tok = secret(), et = secret(), mt = secret(), a = s.docs.auth;
-  const keep = async () => { const v = [['docs:password', pw], ['docs:token', tok], ['docs:embed_token', et], ['docs:model_token', mt]].filter(([, i]) => i.value.trim()); if (!v.length) throw new Error(T('값을 입력하세요.')); for (const [k, i] of v) await api('secret', { key: k, value: i.value }); toast(T('입력한 값을 적용했습니다')); go('admin', 'docs'); };
-  return [card(T('OpenSearch 연결'), form('docs', [['url', T('OpenSearch 주소'), { ph: T('https://호스트:9200'), help: T('Knox 를 거치면 https://knox:8443/gateway/cdp-proxy-token/opensearch 처럼 적습니다.') }], ['auth', T('인증 방식'), { opts: st.auths, help: T('바꾼 뒤 저장하면 아래 입력란이 바뀝니다.') }], ...(a === 'basic' ? [['user', T('아이디')]] : [])])),
-    card(T('임베딩 모델'), form('docs', [['embed_url', T('엔드포인트 주소'), { ph: 'https://.../v1' }], ['embed_model', T('모델 ID'), { help: T('한 인덱스에는 한 모델만 씁니다. 모델을 바꾸면 새 인덱스에 다시 넣어야 합니다.') }], ['embed_input', T('입력 방식'), { opts: st.inputs, help: T('모델 설명에 맞춰 고르세요. 검색하는 쪽도 같은 방식이어야 합니다.') }]])),
-    card(T('이미지 임베딩과 리랭커 (선택)'), form('docs', [['image_model', T('이미지 모델 ID'), { help: T('비우면 이미지 벡터를 만들지 않습니다. 바꾸면 새 인덱스에 다시 넣어야 합니다.') }], ['image_url', T('이미지 엔드포인트 주소'), { ph: 'https://.../v1', help: T('비우면 텍스트 임베딩과 같은 주소를 씁니다.') }],
-      ['rerank_model', T('리랭커 모델 ID'), { help: T('비우면 순위 결합까지만 합니다.') }], ['rerank_url', T('리랭커 엔드포인트 주소'), { ph: 'https://.../v1', help: T('비우면 텍스트 임베딩과 같은 주소를 씁니다.') }], ['rerank_top', T('다시 정렬할 후보 수'), { help: T('1~100. CPU 로 돌리면 30 이하를 권합니다.') }]])),
-    card(T('인증 정보'), h('div', { class: 'form' }, a === 'basic' ? line(T('OpenSearch 비밀번호'), pw, has(st.password)) : null, a === 'knox' ? line(T('OpenSearch Knox 토큰'), tok, has(st.token) + (st.exp ? T` 만료: ${new Date(st.exp * 1000).toLocaleString(LOCALE)}` : '')) : null,
-      line(T('임베딩 토큰'), et, st.embed_token ? has(st.embed_token) : s.llm.auth === 'cdp' ? T('비워 두면 LLM 의 CDP Access Key 를 함께 씁니다.') : T('비워 두면 LLM 과 같은 서버일 때만 LLM 토큰을 씁니다.')),
-      line(T('이미지·리랭커 토큰'), mt, st.model_token ? has(st.model_token) : T('텍스트 임베딩과 다른 서버일 때만 입력하세요.')), err, h('div', { class: 'next' }, btn(T('적용'), keep, { cls: 'pri', box: err, disabled: ro })), h('p', { class: 'lead' }, T('여기 입력한 값은 앱 메모리에만 있어 재시작하면 지워집니다.')))),
-    card(T('연결 확인'), [tester('docs', T('OpenSearch 테스트')), tester('embed', T('임베딩 테스트')), tester('image', T('이미지 임베딩 테스트')), tester('rerank', T('리랭커 테스트'))])];
+function docsSettings(d, ro, lines, save, tester) {
+  const s = d.settings, st = d.docs_status, secret = () => h('input', { type: 'password', autocomplete: 'off', disabled: ro }), has = x => x ? T`지금 값: ${x}. 바꿀 때만 입력하세요.` : T('아직 없습니다.');
+  const line = (l, i, help) => h('label', { class: 'line' }, h('span', {}, l), h('span', {}, i, h('small', {}, help))), pw = secret(), tok = secret(), et = secret(), mt = secret();
+  // 주소와 비밀번호를 한 번에 저장한다. 주소가 바뀌면 서버가 예전 비밀번호를 지우므로 설정을 먼저 보낸다
+  const block = (title, l, secrets, ...tests) => { const err = h('div'); return card(title, h('div', { class: 'form' }, l.el, secrets.map(x => x[2]), h('p', { class: 'lead' }, T('비밀번호와 토큰은 앱 메모리에만 있어 재시작하면 지워집니다.')), err,
+    h('div', { class: 'next' }, btn(T('저장'), async () => { const v = secrets.filter(([, i, el]) => !el.hidden && i.value.trim()); await save(l.get(), null, async () => { for (const [k, i] of v) await api('secret', { key: k, value: i.value }); }); }, { cls: 'pri', box: err, disabled: ro })), tests)); };
+  const os = lines('docs', [['url', T('OpenSearch 주소'), { ph: T('https://호스트:9200'), help: T('Knox 를 거치면 https://knox:8443/gateway/cdp-proxy-token/opensearch 처럼 적습니다. 아이디와 비밀번호로 접속하면 보통 cdp-proxy-api 를 씁니다.') }], ['auth', T('인증 방식'), { opts: st.auths }], ['user', T('아이디')]]);
+  const cert = () => { const out = h('div'), ask = async (body, tell) => { const r = await api('docs/cert', body || {}), date = x => { const t = new Date(x); return isNaN(t) ? x : t.toLocaleDateString(LOCALE); };
+      put(out, h('div', { class: 'cert' }, r.problem ? msg('warn', T`앱이 아직 신뢰하지 않는 인증서입니다 (${r.problem}). 아래 지문이 이 클러스터의 CA 와 같으면 신뢰하세요.`) : msg('ok', r.added ? T('등록한 CA 로 인증서를 확인했습니다.') : T('이미 신뢰하는 인증서입니다. 따로 할 일이 없습니다.')),
+        h('dl', {}, [[T('서버'), r.host], [T('인증서 대상'), T`${r.server.subject} (만료 ${date(r.server.until)})`], [T('발급한 CA'), r.server.issuer], [T('CA 만료'), date(r.ca.until)], [T('CA 지문 (SHA-256)'), h('span', { class: 'code' }, r.ca.sha256.match(/../g).join(':'))]].map(([k, x]) => [h('dt', {}, k), h('dd', {}, x)])),
+        h('small', {}, T('등록한 CA 는 이 OpenSearch 연결에만 쓰고, 서버 주소를 바꾸면 지워집니다.')),
+        h('div', { class: 'next' }, r.added ? btn(T('신뢰 해제'), () => ask({ forget: true }, T('CA 를 지웠습니다')), { cls: 'sm', box: out, disabled: ro }) : null, r.problem ? btn(T('이 CA 신뢰'), () => ask({ trust: r.ca.sha256 }, T('CA 를 등록했습니다')), { cls: 'pri', box: out, disabled: ro }) : null))); if (tell) toast(tell); };
+    return h('div', {}, h('div', { class: 'test' }, btn(T('서버 인증서 확인'), () => ask(), { box: out })), out); };
+  const need = { basic: [line(T('OpenSearch 비밀번호'), pw, has(st.password))], knox: [line(T('OpenSearch Knox 토큰'), tok, has(st.token) + (st.exp ? T` 만료: ${new Date(st.exp * 1000).toLocaleString(LOCALE)}` : ''))] };
+  const show = () => { const a = os.input.auth.value; os.input.user.closest('.line').hidden = need.basic[0].hidden = a !== 'basic'; need.knox[0].hidden = a !== 'knox'; };
+  os.input.auth.addEventListener('change', show); show();
+  return [block(T('OpenSearch 연결'), os, [['docs:password', pw, need.basic[0]], ['docs:token', tok, need.knox[0]]], tester('docs', T('OpenSearch 테스트')), /^https:/.test(s.docs.url) ? cert() : null),
+    block(T('임베딩 모델'), lines('docs', [['embed_url', T('엔드포인트 주소'), { ph: 'https://.../v1' }], ['embed_model', T('모델 ID'), { help: T('한 인덱스에는 한 모델만 씁니다. 모델을 바꾸면 새 인덱스에 다시 넣어야 합니다.') }], ['embed_input', T('입력 방식'), { opts: st.inputs, help: T('모델 설명에 맞춰 고르세요. 검색하는 쪽도 같은 방식이어야 합니다.') }]]),
+      [['docs:embed_token', et, line(T('임베딩 토큰'), et, st.embed_token ? has(st.embed_token) : s.llm.auth === 'cdp' ? T('비워 두면 LLM 의 CDP Access Key 를 함께 씁니다.') : T('비워 두면 LLM 과 같은 서버일 때만 LLM 토큰을 씁니다.'))]], tester('embed', T('임베딩 테스트'))),
+    block(T('이미지 임베딩과 리랭커 (선택)'), lines('docs', [['image_model', T('이미지 모델 ID'), { help: T('비우면 이미지 벡터를 만들지 않습니다. 바꾸면 새 인덱스에 다시 넣어야 합니다.') }], ['image_url', T('이미지 엔드포인트 주소'), { ph: 'https://.../v1', help: T('비우면 텍스트 임베딩과 같은 주소를 씁니다.') }],
+      ['rerank_model', T('리랭커 모델 ID'), { help: T('비우면 순위 결합까지만 합니다.') }], ['rerank_url', T('리랭커 엔드포인트 주소'), { ph: 'https://.../v1', help: T('비우면 텍스트 임베딩과 같은 주소를 씁니다.') }], ['rerank_top', T('다시 정렬할 후보 수'), { help: T('1~100. CPU 로 돌리면 10 안팎을 권합니다.') }]]),
+      [['docs:model_token', mt, line(T('이미지·리랭커 토큰'), mt, st.model_token ? has(st.model_token) : T('텍스트 임베딩과 다른 서버일 때만 입력하세요.'))]], tester('image', T('이미지 임베딩 테스트')), tester('rerank', T('리랭커 테스트')))];
 }

@@ -3,9 +3,12 @@ from __future__ import annotations
 
 import base64
 import copy
+import hashlib
 import json
 import os
 import re
+import socket
+import ssl
 import tempfile
 from urllib.parse import quote, urlsplit, urlunsplit
 
@@ -38,11 +41,12 @@ def jwt_claims(tok: str) -> dict:
 _ca: dict = {}
 
 
-def ca_verify(extra: str = ""):
-    """requests 는 OS 인증서 저장소를 쓰지 않으므로 certifi + OS CA + 사설 CA 를 합친 파일을 만든다."""
+def ca_verify(extra: str = "", pem: str = ""):
+    """requests 는 OS 인증서 저장소를 쓰지 않으므로 certifi + OS CA + 사설 CA 를 합친 파일을 만든다.
+    pem: 관리 화면에서 신뢰한 CA 의 내용. 그 연결에만 쓴다."""
     if extra and not os.path.isfile(extra):
         raise GovError(tr("CA 인증서 파일이 없습니다: {0}", extra))
-    if extra not in _ca:
+    if (extra, pem) not in _ca:
         import certifi
         parts = [certifi.where(), "/etc/ssl/certs/ca-certificates.crt", "/etc/pki/tls/certs/ca-bundle.crt", extra]
         fd, path = tempfile.mkstemp(prefix="om_ca_", suffix=".pem")
@@ -51,8 +55,43 @@ def ca_verify(extra: str = ""):
                 if p and os.path.isfile(p):
                     with open(p, encoding="utf-8", errors="ignore") as f:
                         out.write(f.read().strip() + "\n")
-        _ca[extra] = path
-    return _ca[extra]
+            out.write(pem)
+        _ca[extra, pem] = path
+    return _ca[extra, pem]
+
+
+def tls_problem(host: str, port: int, bundle: str) -> str:
+    """이 CA 묶음으로 서버 인증서와 호스트 이름이 맞는지 본다. 맞으면 빈 문자열"""
+    try:
+        with socket.create_connection((host, port), 15) as s, ssl.create_default_context(cafile=bundle).wrap_socket(s, server_hostname=host):
+            return ""
+    except ssl.SSLCertVerificationError as e:
+        return e.verify_message or type(e).__name__
+    except (OSError, ValueError) as e:
+        raise GovError(tr("서버에 연결할 수 없습니다: {0}", type(e).__name__)) from e
+
+
+def server_chain(host: str, port: int) -> list:
+    """서버가 보낸 인증서들(서버 → CA). 읽기만 하고 아이디나 비밀번호는 보내지 않는다."""
+    ctx = ssl.create_default_context()
+    ctx.check_hostname, ctx.verify_mode = False, ssl.CERT_NONE
+    try:
+        with socket.create_connection((host, port), 15) as raw, ctx.wrap_socket(raw, server_hostname=host) as s:
+            get = getattr(s, "get_unverified_chain", None) or s._sslobj.get_unverified_chain     # 3.13 부터 공개된 함수
+            ders = [c if isinstance(c, bytes) else ssl.PEM_cert_to_DER_cert(c.public_bytes()) for c in get() or []]
+    except (OSError, ValueError) as e:
+        raise GovError(tr("서버에 연결할 수 없습니다: {0}", type(e).__name__)) from e
+    out = []
+    for der in ders:
+        pem = ssl.DER_cert_to_PEM_cert(der)
+        with tempfile.NamedTemporaryFile("w", suffix=".pem") as f:
+            f.write(pem)
+            f.flush()
+            d = ssl._ssl._test_decode_cert(f.name)
+        name = lambda k: ", ".join(v for part in d.get(k) or () for a, v in part if a in ("commonName", "organizationName"))  # noqa: E731,B023
+        out.append({"subject": name("subject"), "issuer": name("issuer"), "until": d.get("notAfter", ""), "pem": pem,
+                    "sha256": hashlib.sha256(der).hexdigest().upper()})
+    return out
 
 
 # ---------------------------------------------------------------- Knox
@@ -114,12 +153,12 @@ class Rest:
     """Knox 토폴로지마다 받는 인증 방식이 달라, 401 이면 다음 방식으로 다시 시도한다."""
     name = ""
 
-    def __init__(self, base: str, cred: dict | None, ca: str = ""):
+    def __init__(self, base: str, cred: dict | None, ca: str = "", pem: str = ""):
         if not base:
             raise GovError(tr("{0} 주소가 없습니다. 관리 화면에서 입력하세요.", self.name))
         if not cred:
             raise GovError(tr("Atlas·Ranger 로그인이 필요합니다. 오른쪽 위의 로그인 단추를 누르세요."))
-        self.base, self.verify = base.rstrip("/"), ca_verify(ca)
+        self.base, self.verify = base.rstrip("/"), ca_verify(ca, pem)
         if cred["kind"] == "kerberos":
             self.modes = [{"kerberos": urlsplit(self.base).hostname}]
             return
@@ -142,6 +181,8 @@ class Rest:
                 r = requests.request(method, self.base + path, params=params, json=body, data=data, headers=headers,
                                      cookies=mode.get("cookies"), auth=mode.get("auth"), verify=self.verify,
                                      timeout=TIMEOUT, allow_redirects=False)
+            except requests.exceptions.SSLError as e:
+                raise GovError(self._untrusted() if "CERTIFICATE_VERIFY_FAILED" in str(e) else tr("{0} 연결 실패: {1}", self.name, type(e).__name__)) from e
             except requests.RequestException as e:
                 raise GovError(tr("{0} 연결 실패: {1}", self.name, type(e).__name__)) from e
             if r.status_code not in denied:
@@ -158,6 +199,9 @@ class Rest:
             return r.json() if r.content else {}
         except ValueError as e:
             raise GovError(tr("{0} 가 JSON 이 아닌 응답을 보냈습니다. 주소를 확인하세요.", self.name)) from e
+
+    def _untrusted(self) -> str:
+        return tr("{0} 서버의 인증서를 신뢰할 수 없습니다. 관리 화면에 CA 인증서 파일을 지정하세요.", self.name)
 
     @staticmethod
     def _message(r) -> str:

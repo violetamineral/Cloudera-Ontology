@@ -26,16 +26,16 @@ Upload documents to map their content to tables and columns. Excel tables are re
 ### 4. Access control
 For each tag, choose allow, deny or mask and who it applies to. Review it with **Preview**, then apply it as a Ranger tag policy.
 
-![Access control screen](docs/images/en-6-access.jpg)
+![Access control screen](docs/images/en-4-access.jpg)
 
 ### 5. Ontology graph
 Shows what you applied as relationships between tables. Click a table to show the source file it was loaded from as a dashed box.
 
-![Ontology graph screen](docs/images/en-4-graph.jpg)
+![Ontology graph screen](docs/images/en-5-graph.jpg)
 
-The details on the same screen list tags and terms by column, relationships, Ranger policies and lineage. Lineage shows what kind of work moved the data, such as a file load or SQL.
+The details on the same screen list tags and terms by column, relationships, Ranger policies and lineage. Lineage links source, load, staging, table and usage as circles; select a circle for its details. Select a business term below the graph to highlight its tables.
 
-![Table details and lineage screen](docs/images/en-5-detail.jpg)
+![Table details and lineage screen](docs/images/en-6-detail.jpg)
 
 ## Deployment
 

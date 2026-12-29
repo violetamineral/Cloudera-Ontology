@@ -29,7 +29,7 @@ GOV_KEYS = {"atlas_url": ("ATLAS_URL", ""), "ranger_url": ("RANGER_URL", ""),
 
 
 # 문서 검색(OpenSearch 와 임베딩). 등급 → 볼 수 있는 역할은 doc_classes 에 따로 둔다
-DOCS_KEYS = {"url": ("OPENSEARCH_URL", ""), "auth": ("OPENSEARCH_AUTH", "kerberos"), "user": ("OPENSEARCH_USER", ""),
+DOCS_KEYS = {"url": ("OPENSEARCH_URL", ""), "auth": ("OPENSEARCH_AUTH", "kerberos"), "user": ("OPENSEARCH_USER", ""), "ca": ("OPENSEARCH_CA_PEM", ""),
              "embed_url": ("EMBED_BASE_URL", ""), "embed_model": ("EMBED_MODEL", ""), "embed_input": ("EMBED_INPUT", "none"),
              # 아래 두 모델은 선택. 주소를 비우면 텍스트 임베딩과 같은 서버를 쓴다
              "image_url": ("IMAGE_EMBED_BASE_URL", ""), "image_model": ("IMAGE_EMBED_MODEL", ""),

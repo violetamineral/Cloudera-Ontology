@@ -8,6 +8,7 @@ import re
 import threading
 import time
 import uuid
+from urllib.parse import urlsplit
 
 from flask import Response, abort, jsonify, request
 
@@ -33,6 +34,7 @@ DLS: dict = {}              # OpenSearch 주소 → 문서 단위 권한 확인 
 
 def check_settings(cur: dict, before: dict, secrets: dict) -> None:
     d = cur["docs"]
+    d["ca"] = before["ca"]                  # 신뢰할 CA 는 지문을 확인하는 화면에서만 바꾼다
     for k, forget in (("url", ("docs:password", "docs:token")), ("embed_url", ("docs:embed_token",)), ("image_url", ("docs:model_token",)), ("rerank_url", ("docs:model_token",))):
         d[k] = gov.clean_url(d[k])
         if d[k] != before[k]:
@@ -40,6 +42,8 @@ def check_settings(cur: dict, before: dict, secrets: dict) -> None:
                 raise store.SettingsError(tr("OpenSearch 와 임베딩 주소는 https:// 로 시작해야 합니다."))
             for s in forget:
                 secrets.pop(s, None)        # 입력할 때의 주소로만 보낸다
+    if urlsplit(d["url"]).netloc != urlsplit(before["url"]).netloc:
+        d["ca"] = ""
     if d["auth"] not in V.AUTH or d["embed_input"] not in V.INPUT or not (d["rerank_top"].isdigit() and 1 <= int(d["rerank_top"]) <= 100):
         raise store.SettingsError(tr("문서 검색 설정 값이 올바르지 않습니다."))
     if (d["url"], d["auth"], d["user"]) != (before["url"], before["auth"], before["user"]):
@@ -84,7 +88,7 @@ def client() -> V.Search:
         if gov.jwt_claims(tok).get("exp", time.time() + 1) < time.time():
             raise GovError(tr("OpenSearch 용 Knox 토큰이 만료되었습니다. 새 토큰을 입력하세요."))
         c = {"kind": "knox", "token": tok}
-    return V.Search(d["url"], c, s["gov"]["ca_bundle"])
+    return V.Search(d["url"], c, s["gov"]["ca_bundle"], d["ca"])
 
 
 def embed(texts: list, query: bool = False) -> list:
@@ -122,6 +126,40 @@ def test(what: str) -> str:
         return tr("{0}차원", len(embed(['연결 확인'], True)[0]))
     d = client().call("GET", "/") or {}
     return f"{(d.get('version') or {}).get('distribution', 'OpenSearch')} {(d.get('version') or {}).get('number', '')}".strip()
+
+
+def certificate(trust: str = "", forget: bool = False) -> dict:
+    """OpenSearch 서버의 인증서를 보여 주고, 관리자가 지문을 확인한 CA 를 이 연결에만 등록한다. 검증 자체는 끄지 않는다."""
+    admin()
+    s = A.conf()
+    u, bundle = urlsplit(s["docs"]["url"]), s["gov"]["ca_bundle"]
+    if u.scheme != "https":
+        raise GovError(tr("OpenSearch 주소를 https:// 로 저장한 뒤 확인하세요."))
+    host, port = u.hostname, u.port or 443
+    if (trust or forget) and os.environ.get("LOCK_SETTINGS") == "1":
+        abort(403, tr("설정 변경이 잠겨 있습니다."))
+
+    def put(pem):
+        with A.LOCK:
+            cur = A.conf()
+            if cur["docs"]["url"] != s["docs"]["url"]:
+                raise GovError(tr("그사이 OpenSearch 주소가 바뀌었습니다. 다시 확인하세요."))
+            cur["docs"]["ca"] = s["docs"]["ca"] = pem
+            store.save(cur)
+    if forget:
+        put("")
+    chain = gov.server_chain(host, port)
+    if not chain:
+        raise GovError(tr("서버가 인증서를 보내지 않았습니다."))
+    if trust:
+        if chain[-1]["sha256"] != trust:
+            raise GovError(tr("그사이 서버의 인증서가 바뀌었습니다. 다시 확인하세요."))
+        bad = gov.tls_problem(host, port, gov.ca_verify(bundle, chain[-1]["pem"]))
+        if bad:
+            raise GovError(tr("이 CA 를 등록해도 인증서가 맞지 않습니다: {0}", bad))
+        put(chain[-1]["pem"])
+    return {"host": f"{host}:{port}", "problem": gov.tls_problem(host, port, gov.ca_verify(bundle, s["docs"]["ca"])), "added": bool(s["docs"]["ca"]),
+            "server": {k: v for k, v in chain[0].items() if k != "pem"}, "ca": {k: v for k, v in chain[-1].items() if k != "pem"}}
 
 
 def reg_path() -> str:
@@ -199,7 +237,10 @@ def store_doc(c: V.Search, index: str, e: Entry, opts: dict, step) -> dict:
         caption(doc, step)
     parts = X.chunks(doc, size, over)
     with open(e.local, "rb") as f:
-        sha = hashlib.file_digest(f, "sha256").hexdigest()
+        sha = hashlib.sha256()                  # hashlib.file_digest 는 Python 3.11 부터라 쓰지 않는다
+        for chunk in iter(lambda: f.read(1 << 20), b""):
+            sha.update(chunk)
+        sha = sha.hexdigest()
     did, ver = hashlib.sha256(e.name.encode()).hexdigest()[:16], uuid.uuid4().hex[:8]
     used = [i for i in doc.images if any(i in p["images"] for p in parts)]
     iid = {i: f"{did}-{ver}-{i}" for i in used}
@@ -262,6 +303,11 @@ def install(mod) -> None:
     global A
     A = mod
     app = mod.app
+
+    @app.post("/api/docs/cert")
+    def docs_cert():
+        d = A.body()
+        return jsonify(certificate(str(d.get("trust") or ""), bool(d.get("forget"))))
 
     @app.post("/api/docs/stage")
     def docs_upload():
