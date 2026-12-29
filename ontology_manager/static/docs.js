@@ -5,6 +5,9 @@ const docText = t => t.replace(/!\[[^\]]*\]\(\/doc-image\/[^)]*\)/g, '').trim();
 const BYPASS = ['admin', 'kibanaserver', 'opensearch'];      // Cloudera 의 Ranger 플러그인이 문서 권한을 건너뛰는 계정
 const docResults = (title, list) => card(title, table([T('상태'), T('문서'), T('내용')], list.map(r => [badge(r.status), r.name,
   h('td', {}, r.error || (r.chunks == null ? '' : T`조각 ${r.chunks}개, 이미지 ${r.images}개${r.skipped ? T`, 뺀 이미지 ${r.skipped}개` : ''}${r.replaced ? T('. 예전 내용을 교체했습니다') : ''}`), r.raw ? h('div', { class: 'code' }, T('원본: ') + r.raw) : null, (r.notes || []).map(n => h('div', { class: 'quote' }, n)))])));
+// 그림과 쪽수, 설명, 읽은 특징과 목록 정보를 함께 보여 준다
+const figure = (m, name) => h('figure', { class: 'fig' }, h('a', { href: '.' + m.url, target: '_blank', rel: 'noopener' }, h('img', { src: '.' + m.url, alt: m.caption || name + T(' 이미지'), loading: 'lazy' })),
+  h('figcaption', {}, h('b', {}, m.page ? T`${m.page}쪽` : name), m.caption ? h('p', {}, m.caption) : null, (m.info || []).length ? h('dl', {}, m.info.map(([k, v]) => [h('dt', {}, k), h('dd', {}, v)])) : null));
 function dlsBox(d, changed) {                 // 문서 단위 권한이 실제로 켜져 있는지 확인
   const o = h('div');
   const why = s => s.on || !('ranger' in s) ? null : h('ul', { class: 'why' }, s.user ? h('li', {}, T`OpenSearch 가 알아본 계정: ${s.user}`, BYPASS.includes(s.user) ? T(' - 문서 권한을 항상 건너뛰는 계정입니다. 다른 계정을 쓰세요.') : '') : null,
@@ -65,17 +68,19 @@ async function pageDocs(box) {
   const csize = h('input', { type: 'number', value: 500, min: 100, max: 4000, step: 50, onchange: stale }), cover = h('input', { type: 'number', value: 80, min: 0, max: 2000, step: 10, onchange: stale });
   const inp = h('input', { type: 'file', hidden: true, multiple: true, accept: d.ext.map(x => '.' + x).join(','), onchange: e => { const fs = [...e.target.files]; e.target.value = ''; send(fs).catch(x => fail(note, x)); } });
   const drop = h('div', { class: 'drop', ondragover: e => { e.preventDefault(); drop.classList.add('over'); }, ondragleave: () => drop.classList.remove('over'), ondrop: e => { e.preventDefault(); drop.classList.remove('over'); send([...e.dataTransfer.files]).catch(x => fail(note, x)); } },
-    h('div', { style: 'margin-bottom:8px' }, T('문서를 여기에 끌어 놓으세요 (PDF, Word, PowerPoint, 한글 HWPX, TXT, MD)')), inp, btn(T('문서 선택'), () => inp.click()));
+    h('div', { style: 'margin-bottom:8px' }, T('문서나 이미지를 여기에 끌어 놓으세요 (PDF, Word, PowerPoint, 한글 HWPX, TXT, MD, PNG, JPG). 이미지 목록(엑셀, CSV)을 함께 올리면 파일 이름으로 맞춰 정보를 붙입니다.')), inp, btn(T('파일 선택'), () => inp.click()));
   put(box, h('p', { class: 'lead' }, T('문서의 글과 이미지를 꺼내 검색할 수 있게 저장하고, 문서마다 볼 수 있는 역할을 붙입니다.')),
     d.ready ? null : h('div', { class: 'msg warn' }, T('OpenSearch 와 임베딩 연결이 아직 없습니다. '), btn(T('연결 설정'), () => go('admin', 'docs'), { cls: 'sm' })), card(T('1. 문서'), [drop, note, list]), step2, step3, out);
   draw();
 
   async function inspect() {
     put(step3); put(out);
-    const r = await runJob(api('docs/inspect', { stage: st.stage, size: csize.value, overlap: cover.value }), step2), good = r.files.filter(f => !f.error);
-    put(step2, card(T('2. 내용 확인'), [table([T('상태'), T('문서'), T('쪽'), T('글자'), T('조각'), T('이미지'), T('내용')], r.files.map(f => [badge(f.error ? '오류' : f.notes.length ? '확인 필요' : '준비됨'), f.name, num(f.pages), num(f.chars), num(f.chunks), num(f.images),
-      h('td', {}, f.error, (f.notes || []).map(n => h('div', {}, n)), f.skipped ? h('div', { class: 'quote' }, T`작거나 반복되거나 읽을 수 없는 이미지 ${f.skipped}개는 뺐습니다`) : null)])),
-      good.map(f => more(T`${f.name} 미리 보기`, f.thumbs.length ? h('div', { class: 'thumbs' }, f.thumbs.map((t, i) => h('img', { src: t, alt: T`${f.name} 이미지 ${i + 1}` }))) : null,
+    const r = await runJob(api('docs/inspect', { stage: st.stage, size: csize.value, overlap: cover.value }), step2), good = r.files.filter(f => !f.error), miss = r.files.filter(f => f.picture && !f.listed);
+    put(step2, card(T('2. 내용 확인'), [r.lists.map(l => l.error ? msg('bad', l.name + ': ' + l.error) : msg('ok', T`${l.name}: ${l.rows}줄을 읽었습니다.`)),
+      r.rows ? msg(miss.length ? 'warn' : '', T`목록 ${r.rows}줄 중 ${r.used}줄이 올린 파일과 맞습니다.` + (miss.length ? T` 목록에 없는 이미지: ${miss.slice(0, 10).map(f => f.name).join(', ')}` : '')) : null,
+      r.files.length ? table([T('상태'), T('문서'), T('쪽'), T('글자'), T('조각'), T('이미지'), T('내용')], r.files.map(f => [badge(f.error ? '오류' : f.notes.length ? '확인 필요' : '준비됨'), f.name, num(f.pages), num(f.chars), num(f.chunks), num(f.images),
+      h('td', {}, f.error, (f.notes || []).map(n => h('div', {}, n)), f.skipped ? h('div', { class: 'quote' }, T`작거나 반복되거나 읽을 수 없는 이미지 ${f.skipped}개는 뺐습니다`) : null, (f.meta || []).length ? h('div', { class: 'quote' }, f.meta.map(([k, v]) => k + ': ' + v).join(' / ')) : null)])) : null,
+      good.map(f => more(T`${f.name} 미리 보기`, f.thumbs.length ? h('div', { class: 'thumbs' }, f.thumbs.map((t, i) => h('div', {}, h('img', { src: t.src, alt: T`${f.name} 이미지 ${i + 1}` }), t.page ? h('small', {}, T`${t.page}쪽`) : null))) : null,
         table([T('쪽'), T('조각'), T('이미지')], f.sample.map(c => [num(c.page), h('td', { class: 'chunk' }, c.text), num(c.images)]))))]));
     if (good.length) access(good);
   }
@@ -84,11 +89,11 @@ async function pageDocs(box) {
     const place = rawPicker(last ? last.raw : store('om_raw') === 'none' ? 'none' : d.place.storage || 'hdfs', last ? last.dir : d.place.folder, true), sync = check(T('원본 폴더도 이 등급의 역할만 읽도록 Ranger 정책을 맞춥니다'), last ? last.sync : true);
     place.on = () => { sync.hidden = place.kind() === 'none'; }; place.on();
     const names = Object.keys(d.classes), roleBox = h('div', { class: 'who2' }), idx = text(last ? last.idx : d.indexes[0] || 'docs_main', { list: 'docidx' }), cls = sel({ '': T('(선택)'), ...Object.fromEntries(names.map(n => [n, n])) }, last ? last.cls : '', show);
-    const cap = check(T('이미지 설명 만들기 (LLM 이 이미지를 읽어 검색에 넣음, 시간이 더 걸림)'), !!last && last.cap), agree = check(T('문서 권한이 적용되지 않는 상태로 넣는 데 동의합니다'), !!last && last.agree, () => show()), dup = good.filter(f => d.docs.some(x => x.name === f.name));
+    const cap = check(T('이미지 읽기 (LLM 이 내용, 카테고리, 색상, 모양, 글자, 상태를 읽어 검색에 넣음, 시간이 더 걸림)'), last ? last.cap : good.some(f => f.picture)), agree = check(T('문서 권한이 적용되지 않는 상태로 넣는 데 동의합니다'), !!last && last.agree, () => show()), listed = good.filter(f => f.cls), byList = check(T('파일마다 목록에 적힌 등급을 사용'), last ? last.byList : true), dup = good.filter(f => d.docs.some(x => x.name === f.name));
     const run = btn(T`문서 ${good.length}개 저장`, async () => {
-      const r = await runJob(api('docs/load', { stage: st.stage, files: good.map(f => f.id), index: idx.value.trim(), classification: cls.value, size: csize.value, overlap: cover.value, caption: cap.input.checked, confirm: agree.input.checked, raw: place.kind(), raw_dir: place.path(), raw_sync: sync.input.checked }), out);
+      const r = await runJob(api('docs/load', { stage: st.stage, files: good.map(f => f.id), index: idx.value.trim(), classification: cls.value, size: csize.value, overlap: cover.value, caption: cap.input.checked, confirm: agree.input.checked, raw: place.kind(), raw_dir: place.path(), raw_sync: sync.input.checked, list_class: !!listed.length && byList.input.checked }), out);
       store('om_raw', place.kind() === 'none' ? 'none' : null);
-      const bad = good.filter(f => r.results.some(x => x.name === f.name && x.status === '실패')), keep = { cls: cls.value, idx: idx.value, cap: cap.input.checked, agree: agree.input.checked, raw: place.kind(), dir: place.path(), sync: sync.input.checked };
+      const bad = good.filter(f => r.results.some(x => x.name === f.name && x.status === '실패')), keep = { cls: cls.value, idx: idx.value, cap: cap.input.checked, agree: agree.input.checked, raw: place.kind(), dir: place.path(), sync: sync.input.checked, byList: byList.input.checked };
       Object.assign(d, await api('docs')); put(step3); if (bad.length) access(bad, keep);        // 실패한 문서는 고른 값 그대로 다시 저장할 수 있게 남긴다
       put(out, docResults(T('저장 결과'), r.results), bad.length ? msg('warn', T('실패한 문서는 원인을 고친 뒤 위의 저장 버튼을 다시 누르면 됩니다. 문서를 다시 올릴 필요는 없습니다.')) : null, h('div', { class: 'next' }, btn(T('다음: 문서 권한 확인'), () => go('perm', 'docs'), { cls: bad.length ? '' : 'pri' })));
     }, { cls: 'pri', box: out });
@@ -97,7 +102,7 @@ async function pageDocs(box) {
       put(roleBox, !cls.value ? T('등급을 고르면 볼 수 있는 역할이 정해집니다.') : r.length ? [T('볼 수 있는 역할: '), r.map(x => h('span', { class: 'tag' }, x))] : [h('span', { class: 'tag bad' }, T('역할 없음')), T(' 이 등급에 연결된 역할이 없어 저장할 수 없습니다. '), btn(T('역할 연결'), () => go('perm', 'docs'), { cls: 'sm' })]);
       run.disabled = !r.length || !(on || agree.input.checked);
     }
-    put(step3, card(T('3. 권한과 저장'), [dlsBox(d, show), h('div', { class: 'row', style: 'margin-top:14px' }, field(T('문서 등급'), cls), field(T('저장할 인덱스'), h('span', {}, idx, h('datalist', { id: 'docidx' }, d.indexes.map(x => h('option', { value: x }))))), cap), roleBox, h('div', { style: 'margin-top:12px' }, place.el), sync,
+    put(step3, card(T('3. 권한과 저장'), [dlsBox(d, show), h('div', { class: 'row', style: 'margin-top:14px' }, field(T('문서 등급'), cls), field(T('저장할 인덱스'), h('span', {}, idx, h('datalist', { id: 'docidx' }, d.indexes.map(x => h('option', { value: x }))))), cap), roleBox, listed.length ? h('div', { style: 'margin-top:10px' }, byList, h('div', { class: 'quote' }, Object.entries(listed.reduce((a, f) => ({ ...a, [f.cls]: (a[f.cls] || 0) + 1 }), {})).map(([k, n]) => T`${k} ${n}개`).join(', ') + T('. 목록에 등급이 없는 파일은 위에서 고른 등급으로 저장합니다.'))) : null, h('div', { style: 'margin-top:12px' }, place.el), sync,
       dup.length ? msg('', T`같은 이름의 문서는 같은 인덱스에 넣으면 교체합니다: ${dup.map(f => f.name).join(', ')}`) : null, h('div', { class: 'next' }, agree, run)]));
     show();
   }
@@ -127,7 +132,7 @@ async function pageDocAccess(box) {
   const find = btn(T('검색'), async () => {
     put(res, h('span', { class: 'spin' })); const r = await api('docs/search', { index: idx.value, q: q.value, roles: as.value ? [as.value] : [] }), way = { keyword: T('키워드'), vector: T('텍스트 벡터'), image: T('이미지 벡터') };
     put(res, r.note ? msg('warn', r.note) : null, as.value ? msg('', T`저장된 권한 값으로 '${as.value}' 역할이 보게 될 결과를 계산했습니다. 실제 사용자로 접속한 결과는 아닙니다.`) : null, r.hits.length ? r.hits.map(x => h('div', { class: 'hit' }, h('div', { class: 'ht' }, h('b', {}, x.doc_name + (x.page ? T` ${x.page}쪽` : '')), h('span', { class: 'tag' }, x.classification), x.ranger_role.map(t => h('span', { class: 'tag' }, t)), h('small', {}, T`점수 ${x.score}`, ' · ', Object.entries(x.ranks).map(([k, n]) => T`${way[k]} ${n}위`).join(', '))),
-      h('div', { class: 'chunk' }, docText(x.text)), x.images.length ? h('div', { class: 'thumbs' }, x.images.map(m => h('a', { href: '.' + m.url, target: '_blank', rel: 'noopener' }, h('img', { src: '.' + m.url, alt: m.caption || x.doc_name + T(' 이미지'), loading: 'lazy' })))) : null)) : h('div', { class: 'empty' }, T('볼 수 있는 결과가 없습니다.')));
+      h('div', { class: 'chunk' }, docText(x.text)), x.images.length ? h('div', { class: 'figs' }, x.images.map(m => figure(m, x.doc_name))) : null)) : h('div', { class: 'empty' }, T('볼 수 있는 결과가 없습니다.')));
   }, { cls: 'pri', box: res });
   put(box, h('p', { class: 'lead' }, T('문서마다 볼 수 있는 Ranger 역할을 정합니다. 역할을 바꿔도 임베딩은 다시 하지 않습니다.')), classes, rawAccess(d), card(T('3. 문서'), [dbox]), out,
     card(T('4. 권한 확인'), [dlsBox(d), h('div', { class: 'row', style: 'margin-top:14px' }, field(T('찾을 내용'), q, true), field(T('인덱스'), idx), field(T('누구로'), as), find), res]));

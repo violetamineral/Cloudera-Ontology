@@ -197,6 +197,90 @@ def test_caption_is_searchable(docs, monkeypatch):
     assert "[이미지 설명] 출금 승인 흐름도" in h["text"] and seen[0][0]["content"][1]["image_url"]["url"].startswith("data:image/png")
 
 
+def drawing(tmp_path):
+    """43쪽처럼 테두리 안에 선으로 그린 그림 둘과 옆의 글이 있는 PDF"""
+    def text(x, y, t):
+        return f"BT /F1 10 Tf {x} {y} Td ({t}) Tj ET\n"
+    ops = ""
+    for y, word in ((500, "condenser water drops"), (300, "drain hose slope angle")):
+        ops += f"1 w 40 {y} 160 120 re S\n" + "".join(f"{50 + i * 15} {y + 10} m {60 + i * 14} {y + 100} l S\n" for i in range(9)) + text(90, y + 60, "15 deg")
+        ops += "".join(text(230, y + 100 - i * 14, f"{word} line {i}") for i in range(7))
+    ops += "0.5 w 40 250 500 0 re S\n" + text(40, 200, "plain text only") + "20 100 12 12 re f\n"
+    objs = ["<</Type/Catalog/Pages 2 0 R>>", "<</Type/Pages/Kids[3 0 R]/Count 1>>",
+            "<</Type/Page/Parent 2 0 R/MediaBox[0 0 595 842]/Contents 4 0 R/Resources<</Font<</F1 5 0 R>>>>>>",
+            f"<</Length {len(ops)}>>stream\n{ops}endstream", "<</Type/Font/Subtype/Type1/BaseFont/Helvetica>>"]
+    out, at = "%PDF-1.4\n", []
+    for n, o in enumerate(objs, 1):
+        at.append(len(out))
+        out += f"{n} 0 obj{o}endobj\n"
+    x = len(out)
+    out += f"xref\n0 {len(objs) + 1}\n0000000000 65535 f \n" + "".join(f"{a:010d} 00000 n \n" for a in at) + f"trailer<</Size {len(objs) + 1}/Root 1 0 R>>\nstartxref\n{x}\n%%EOF"
+    return out.encode("latin-1")
+
+
+def test_line_drawings_are_cut_whole_and_joined_to_their_text(tmp_path):
+    from PIL import Image
+    d = read(tmp_path, "m.pdf", drawing(tmp_path))
+    ims = list(d.images.values())
+    assert [i["page"] for i in ims] == [1, 1] and all("15 deg" in i["near"] for i in ims)       # 구분선과 작은 아이콘은 뺀다
+    assert "condenser" in ims[0]["near"] and "drain" not in ims[0]["near"]
+    assert 400 < Image.open(io.BytesIO(ims[0]["data"])).width < 520                             # 테두리째 한 장
+    parts = X.chunks(d, 100, 0)
+    assert parts[0]["images"] == [ims[0]["id"]] and "condenser" in parts[0]["text"]
+    assert next(c for c in parts if "drain hose slope angle line 5" in c["text"])["images"] == [ims[1]["id"]]
+
+
+def test_pdf_falls_back_to_embedded_images(tmp_path, monkeypatch):
+    monkeypatch.setattr("pdf_figures.pages", lambda p: (_ for _ in ()).throw(ImportError("x")))
+    d = read(tmp_path, "m.pdf", drawing(tmp_path))
+    assert not d.images and "도면" in d.notes[0] and "condenser" in d.pages[0][1]
+
+
+LIST = "설비번호,설비명,등급,이미지,그림에만_보이는_상태\nEQ-001,CNC 선반,공개,원본/EQ-001_CNC_선반.png,\nEQ-002,머시닝센터,기밀,원본/EQ-002_머시닝센터.png,경광등이 빨간색\n"
+
+
+def test_image_files_with_list(docs, monkeypatch):
+    import unicodedata
+    answer = '```json\n{"caption": "공작기계 위의 경광등", "kind": "그림", "category": "설비 > 공작기계", "details": "유리문", "colors": ["본체 흰색", "경광등 빨간색"], "shapes": {"본체": "네모"}, "text": "EQ-002", "state": "없음"}\n```'
+    monkeypatch.setattr("ontology.ask_llm", lambda *a: answer)
+    files = {unicodedata.normalize("NFD", "EQ-001_CNC_선반.png"): picture("#1565c0"), "EQ-002_머시닝센터.png": picture("#c62828"), "목록.csv": LIST.encode("cp949")}
+    r = docs.put(files, cls="공개", caption=True, list_class=True)
+    assert [x["status"] for x in r["results"]] == ["완료", "완료"]
+    seen = docs("docs/inspect", {"stage": docs.up["stage"]})
+    assert (seen["rows"], seen["used"], seen["lists"][0]["rows"]) == (2, 2, 2) and [f["cls"] for f in seen["files"]] == ["공개", "기밀"]
+    assert seen["files"][0]["thumbs"][0]["src"].startswith("data:image/jpeg")
+    hit = next(h for h in docs("docs/search", {"index": "docs_t", "q": "빨간색 경광등이 켜진 설비"})["hits"] if "EQ-002" in h["doc_name"])
+    info = dict(hit["images"][0]["info"])
+    assert (info["카테고리"], info["기타 정보"]) == ("설비 > 공작기계", "유리문")
+    assert (info["설비명"], info["색상"], info["모양"], info["주요 색"]) == ("머시닝센터", "본체 흰색, 경광등 빨간색", "본체 네모", "빨간색") and "상태" not in info and "이미지" not in info
+    assert "그림에만 보이는 상태: 경광등이 빨간색" in hit["text"] and hit["ranger_role"] == ["doc_secret"] and hit["images"][0]["caption"]
+    assert {d["ranger_role"][0] for d in all_docs(docs.os) if "EQ-001" in unicodedata.normalize("NFC", d["doc_name"])} == {"doc_public"}
+    docs.put(files, cls="공개")                                  # 목록의 등급을 쓰지 않으면 고른 등급으로
+    assert {d["ranger_role"][0] for d in all_docs(docs.os)} == {"doc_public"}
+
+
+def test_list_problems_stop_before_saving(docs):
+    pic = {"EQ-001_CNC_선반.png": picture()}
+    assert "극비" in docs.put({**pic, "l.csv": LIST.replace("공개", "극비").encode()}, code=400, list_class=True)["error"]
+    assert "이미지 목록" in docs.put({**pic, "l.csv": b"a,b\n"}, code=400)["error"]
+    assert "Excel" in docs.put({**pic, "l.xlsx": b"zz"}, code=400)["error"]
+    assert not all_docs(docs.os)
+
+
+def test_find_row_and_colors(tmp_path):
+    import image_info as I
+    import openpyxl
+    wb = openpyxl.Workbook()
+    for row in (["설비 이미지 목록"], ["번호", "이름"], ["EQ-003", "프레스"], ["EQ-030", "충방전기"], ["EQ-030", "둘째"]):
+        wb.active.append(row)
+    wb.save(tmp_path / "l.xlsx")
+    rows = I.read_list(str(tmp_path / "l.xlsx"), "l.xlsx")
+    assert dict(I.find_row("현장 EQ-003 (2).jpg", rows))["이름"] == "프레스"
+    assert I.find_row("EQ-0031.jpg", rows) is None and I.find_row("EQ-030.jpg", rows) is None        # 다른 번호, 두 줄이 맞음
+    assert [I.color_name(*c) for c in ((200, 30, 30), (21, 101, 192), (120, 144, 156), (76, 45, 40), (249, 168, 37), (255, 255, 255))] == ["빨간색", "파란색", "회색", "갈색", "주황색", "흰색"]
+    assert I.parse("그냥 설명") == {"caption": "그냥 설명"}
+
+
 def test_inspect_reports_problems(docs):
     r = docs.c.post("/api/docs/stage", data={"files": [(io.BytesIO(docx(PLAN)), "a.docx"), (io.BytesIO(b"zz"), "b.pdf"), (io.BytesIO(b"z"), "c.exe")]}, headers=docs.h).get_json()
     assert r["skipped"] == ["c.exe"]

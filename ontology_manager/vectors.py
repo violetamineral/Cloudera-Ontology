@@ -143,7 +143,7 @@ POOL = 100                          # 검색 방법마다 가져올 후보 수
 OVER = 8                            # 벡터 검색은 권한을 적용하기 전에 후보를 뽑으므로 여유 있게 요청한다
 RRF_K = 60
 ANALYZERS = ("nori+icu", "nori", "cjk")
-IMAGE_WORDS = re.compile(r"이미지|사진|그림|도면|도표|도식|화면|차트|그래프|\b(image|photo|picture|figure|drawing|diagram|chart)s?\b", re.I)
+IMAGE_WORDS = re.compile(r"이미지|사진|그림|도면|도표|도식|화면|차트|그래프|색상|색깔|모양|생김새|\b(image|photo|picture|figure|drawing|diagram|chart)s?\b", re.I)
 
 
 def analysis(kind: str) -> dict:
@@ -317,6 +317,8 @@ class Search(Rest):
                 hits = self._hits(name, {"bool": {**only, "must": [{"terms": {"image_ids": ids}}]}}, 500, src)
                 hits.sort(key=lambda h: min(pos.get(i, len(ids)) for i in h["_source"].get("image_ids") or [""]))
                 docs.update({h["_id"]: h["_source"] for h in hits})
+                for h in hits:              # 조각에 그림이 여럿이면 질문과 가까운 그림부터 보여 준다
+                    (h["_source"].get("images") or []).sort(key=lambda x: pos.get(x["id"], len(ids)))
                 ranked.append(("image", [h["_id"] for h in hits]))
         full = rrf(ranked)
         pics = dict(ranked).get("image", [])
