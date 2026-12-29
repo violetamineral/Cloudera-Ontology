@@ -22,9 +22,12 @@ case "$op" in
      cp "$s" "$d" || exit 1
    done;;
  -get) cp "$(p "$1")" "$2";;
- -ls) d="$(p "$1")"; [ -e "$d" ] || { echo "ls: No such file or directory" >&2; exit 1; }
+ -ls) if [ "$1" = "-d" ]; then echo "drwx------ - appsvc g 0 2026-01-01 00:00 $2"; exit 0; fi
+   d="$(p "$1")"; [ -e "$d" ] || { echo "ls: No such file or directory" >&2; exit 1; }
    echo "Found"; for f in "$d"/*; do [ -e "$f" ] || continue; t=-; [ -d "$f" ] && t=d
    echo "${t}rw-r--r-- 3 u g $(stat -c %s "$f") 2026-01-01 00:00 $1/$(basename "$f")"; done; true;;
+ -mv) mv -n "$(p "$1")" "$(p "$2")";;
+ -chmod) chmod "$1" "$(p "$2")";;
  -rm) rm -rf "$(p "${@: -1}")";;
 esac'''
 

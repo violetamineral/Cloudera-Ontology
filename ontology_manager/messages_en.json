@@ -373,5 +373,17 @@
  "직접 입력 (Custom)": "Custom",
  "Custom 마스킹 식을 입력하세요. 컬럼 자리에는 {col} 을 씁니다.": "Enter a Custom masking expression. Use {col} for the column.",
  "Custom 마스킹 식을 확인하세요. 괄호와 따옴표의 짝이 맞아야 하고, 세미콜론과 주석은 쓸 수 없으며, 1000자까지입니다.": "Check the Custom masking expression. Parentheses and quotes must be balanced, semicolons and comments are not allowed, and the limit is 1000 characters.",
- "다른 테이블을 읽는 식은 여기서 시험할 수 없습니다.": "An expression that reads another table cannot be tried here."
+ "다른 테이블을 읽는 식은 여기서 시험할 수 없습니다.": "An expression that reads another table cannot be tried here.",
+ "파일을 옮기지 못했습니다: {0}": "Could not move the file: {0}",
+ "{0}: 원본 저장하는 중": "{0}: saving the source file",
+ "원본 파일을 정리하지 못했습니다. 지금 위치: {0} ({1})": "Could not tidy up the source file. Current location: {0} ({1})",
+ "이번에는 원본을 저장하지 않았습니다. 예전 원본은 남아 있습니다: {0}": "The source file was not saved this time. The earlier one is still there: {0}",
+ "원본은 남아 있습니다: {0}": "The source file is still there: {0}",
+ "연결 확인하는 중": "Checking connections",
+ "{0} 등급에 연결된 역할이 없습니다.": "The level {0} has no roles.",
+ "원본 폴더의 Ranger 권한 맞추는 중": "Setting Ranger access for the source folder",
+ "폴더 이름에 / 를 쓸 수 없습니다.": "A folder name cannot contain /.",
+ "이미 있는 폴더입니다: {0}": "The folder already exists: {0}",
+ "원본을 둘 저장소와 폴더를 고르세요.": "Choose the storage and folder for source files.",
+ "앱이 쓰는 저장소 계정을 알 수 없어 다른 접근을 막는 정책을 만들지 않았습니다.": "The storage account used by the app is unknown, so the policy that blocks other access was not created."
 }

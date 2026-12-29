@@ -56,7 +56,9 @@ def initial(env: Settings) -> dict:
             "llm": {"base_url": os.environ.get("LLM_BASE_URL", ""), "model": os.environ.get("LLM_MODEL", ""),
                     "auth": os.environ.get("LLM_AUTH") or "token", "cdp_url": os.environ.get("CDP_ENDPOINT_URL", "")},
             "docs": {k: os.environ.get(e) or d for k, (e, d) in DOCS_KEYS.items()},
-            "doc_classes": {"공개": [], "사내": [], "기밀": []}}
+            "doc_classes": {"공개": [], "사내": [], "기밀": []},
+            # 문서 원본을 둘 기본 위치와, 그 폴더의 Ranger 정책을 넣을 서비스
+            "doc_raw": {"storage": "", "folder": "", "only": True, "hdfs_service": os.environ.get("RANGER_HDFS_SERVICE") or "cm_hdfs", "ozone_service": os.environ.get("RANGER_OZONE_SERVICE") or "cm_ozone"}}
 
 
 def load(env: Settings, path: str = "") -> dict:

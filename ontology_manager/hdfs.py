@@ -101,6 +101,22 @@ class CliHdfs:
     def delete_dir(self, path: str) -> None:
         self._run("-rm", "-r", "-f", "-skipTrash", self.uri(path))
 
+    def owner(self, path: str) -> str:
+        _, out = self._run("-ls", "-d", self.uri(path))
+        rows = [x.split(None, 7) for x in out.splitlines() if x[:1] in "d-"]
+        return rows[0][2] if rows and len(rows[0]) == 8 else ""
+
+    def move(self, src: str, dst: str) -> None:
+        self._run("-mv", self.uri(src), self.uri(dst))
+
+    def remove(self, path: str) -> None:
+        """파일 하나. 휴지통이 켜져 있으면 휴지통으로 간다."""
+        self._run("-rm", "-f", self.uri(path))
+
+    def private(self, path: str) -> None:
+        """폴더를 만든 계정만 볼 수 있게 한다. 다른 사람에게는 Ranger 정책으로 연다."""
+        self._run("-chmod", "700", self.uri(path))
+
 
 class CliOzone(CliHdfs):
     """Ozone. 경로는 /볼륨/버킷/폴더 로 다루고 명령과 LOCATION 에만 ofs://서비스ID 를 붙인다."""
@@ -111,6 +127,9 @@ class CliOzone(CliHdfs):
         if not re.fullmatch(r"[\w.\-]+(:\d+)?", cfg.ozone_service):
             raise HdfsError(tr("Ozone 서비스 ID 가 없습니다. 설정 탭에서 입력하세요."))
         self.prefix = f"ofs://{cfg.ozone_service}"
+
+    def private(self, path: str) -> None:
+        """Ozone 권한은 Ranger(또는 버킷 ACL)로만 정한다."""
 
     def prepare(self, folder: str) -> None:
         # mkdir -p 는 볼륨·버킷까지 만들 수 있으므로, 오타로 새 버킷이 생기지 않게 먼저 확인한다
@@ -221,6 +240,19 @@ class WebHdfs:
 
     def delete_dir(self, path: str) -> None:
         self._call("DELETE", path, "DELETE", recursive="true")
+
+    def move(self, src: str, dst: str) -> None:
+        if not self._call("PUT", src, "RENAME", destination=dst).json().get("boolean"):
+            raise HdfsError(tr("파일을 옮기지 못했습니다: {0}", src))
+
+    def owner(self, path: str) -> str:
+        return str(self._call("GET", path, "GETFILESTATUS").json()["FileStatus"].get("owner") or "")
+
+    def remove(self, path: str) -> None:
+        self._call("DELETE", path, "DELETE", recursive="false")
+
+    def private(self, path: str) -> None:
+        self._call("PUT", path, "SETPERMISSION", permission="700")
 
 
 def check_folder(cfg: Settings, storage: str, path: str) -> str:

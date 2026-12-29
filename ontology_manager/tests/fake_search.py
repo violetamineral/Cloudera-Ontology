@@ -95,6 +95,10 @@ class Search:
     def handle(self, m, p, raw):
         if p == "/":
             return 200, {"version": {"distribution": "opensearch", "number": "2.19.3"}}
+        if p == "/_plugins/_security/authinfo":
+            return 200, {"user_name": "os"}
+        if p.startswith("/_cat/plugins"):
+            return 200, [{"name": "n1", "component": x} for x in self.plugins]
         if p == "/_bulk":
             lines, items = [json.loads(x) for x in raw.decode().splitlines()], []
             while lines:

@@ -328,6 +328,23 @@ class Search(Rest):
         s = hit["_source"]
         return (base64.b64decode(s["data"]), s["mime"]) if s.get("mime") in ("image/png", "image/jpeg") else None
 
+    def whoami(self) -> dict:
+        """문서 권한이 안 걸릴 때 원인을 찾을 정보. 볼 권한이 없으면 None 으로 둔다.
+        user: OpenSearch 가 알아본 계정, ranger: Ranger 플러그인이 설치되어 있는지"""
+        out = {"user": None, "ranger": None}
+        try:
+            d = self.call("GET", "/_plugins/_security/authinfo")
+            out["user"] = str(d["user_name"])
+        except (GovError, KeyError, TypeError):
+            pass
+        try:
+            rows = self.call("GET", "/_cat/plugins", params={"format": "json"})
+            if isinstance(rows, list) and rows:
+                out["ranger"] = any("ranger" in str(x.get("component", "")).lower() for x in rows)
+        except (GovError, AttributeError):
+            pass
+        return out
+
     def enforced(self) -> dict:
         """아무도 갖지 않는 역할로 문서를 하나 넣고, 이 계정으로 검색되는지 본다. 검색되면 문서 단위 권한이 꺼져 있는 것이다."""
         name, i, role = PREFIX + "om_probe", uuid.uuid4().hex, NOBODY + uuid.uuid4().hex[:8]
@@ -338,7 +355,7 @@ class Search(Rest):
             if bad or self.roles_of([(name, i)]).get((name, i)) != [role]:
                 raise GovError(tr("확인용 문서를 저장하지 못했습니다. {0}", bad[0][1] if bad else ''))
             d = self.call("POST", f"/{name}/_search", body={"size": 1, "query": {"ids": {"values": [i]}}}) or {}
-            return {"on": not (d.get("hits") or {}).get("hits"), "at": time.time()}
+            return {"on": not (d.get("hits") or {}).get("hits"), "at": time.time(), **self.whoami()}
         finally:
             try:
                 self.bulk([("delete", name, i, None)])

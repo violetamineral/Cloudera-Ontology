@@ -78,5 +78,6 @@ PDF, Word, PowerPoint, 한글(HWPX), TXT, MD 의 글과 이미지를 꺼내 Open
 - 예전 버전으로 만든 인덱스는 검색은 되지만 문서를 더 넣을 수 없습니다. 새 인덱스 이름으로 다시 넣으세요.
 - 인덱스: `docs_이름` 에 본문 조각, `docs_이름_images` 에 이미지가 들어갑니다. 두 인덱스에 같은 역할을 저장합니다.
 - 이미지 링크: 조각의 `text` 끝에 `![문서명](/doc-image/인덱스/이미지ID)`, `images` 필드에 `{id, url, page, caption}` 이 들어갑니다. 상대 주소이므로 챗봇도 같은 경로를 두고, 묻는 사람의 권한으로 `_search`(ids) 를 불러 이미지를 돌려주면 됩니다. `GET /인덱스/_doc/ID` 는 문서 단위 권한이 걸리지 않으므로 쓰면 안 됩니다.
-- 원본 파일은 저장하지 않습니다. 넣은 문서의 이름, 역할, id 목록은 앱의 데이터 폴더 `documents.json` 에 있으며, 역할 변경과 삭제에 필요하므로 지우지 마세요.
+- 원본: 저장할 때 HDFS 나 Ozone 폴더를 고르면 `폴더/등급/인덱스/파일명` 으로 보관하고, 등급을 바꾸면 원본도 옮깁니다. 조각의 `source_uri` 에 위치가 들어갑니다. **문서 단위 권한은 검색에만 걸리고 원본 파일에는 걸리지 않습니다.** 그래서 등급마다 폴더를 나누고, 등급의 역할만 읽도록 폴더의 Ranger 정책(`cm_hdfs`, `cm_ozone`)을 함께 맞춥니다(이름이 `OM docs ` 로 시작). 이 정책은 등급의 역할 그대로 다시 쓰이므로 Ranger 에서 직접 고치지 마세요. HDFS 의 등급 폴더는 앱 계정만 볼 수 있게 만들고(700), Ozone 은 볼륨과 버킷의 읽기 권한이 따로 필요합니다. 기본값은 '역할이 없는 사람은 모두 막기' 로, `all - path` 처럼 다른 정책이 연 접근도 등급 폴더에서는 거부합니다(Deny all other accesses, 앱 계정은 항상 허용). OpenSearch 가 다른 클러스터에 있으면 두 클러스터의 Ranger 에 같은 이름의 역할이 있어야 합니다. 서비스 이름은 RANGER_HDFS_SERVICE, RANGER_OZONE_SERVICE 로 바꿉니다. 파일은 앱을 배포한 사람의 권한으로 이 앱이 있는 클러스터에 저장합니다.
+- 넣은 문서의 이름, 역할, id 목록은 앱의 데이터 폴더 `documents.json` 에 있으며, 역할 변경과 삭제에 필요하므로 지우지 마세요.
 - 환경변수(선택): OPENSEARCH_URL, OPENSEARCH_AUTH(kerberos/basic/knox), OPENSEARCH_USER, OPENSEARCH_PASSWORD, EMBED_BASE_URL, EMBED_MODEL, EMBED_INPUT(none/e5/nvidia), EMBED_API_KEY, IMAGE_EMBED_MODEL, IMAGE_EMBED_BASE_URL, RERANK_MODEL, RERANK_BASE_URL, RERANK_TOP(30)

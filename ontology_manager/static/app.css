@@ -154,3 +154,5 @@ button.pill{cursor:pointer}button.pill:hover{border-color:var(--blue)}.pill.in{b
 .chk[hidden]{display:none}
 th.n{text-align:right}
 td.mask small{display:block;max-width:240px;color:var(--muted);margin-top:4px}td.mask small.odd{color:var(--orange)}.cust{margin-top:6px;min-width:230px;max-width:340px;display:grid;gap:6px}.cust textarea{width:100%;box-sizing:border-box;resize:vertical}.cust .msg{margin:4px 0;overflow-wrap:anywhere}.tryr{overflow-wrap:anywhere}.tryr small{display:inline!important}
+.why{margin:0 0 10px;padding-left:20px;font-size:13px}.why li{margin:3px 0}
+.dirs{display:grid;gap:2px;max-height:300px;overflow:auto;border:1px solid var(--line);border-radius:8px;padding:6px}.dirs button,.crumbs button{font:inherit;border:0;background:none;color:var(--blue);cursor:pointer;text-align:left;padding:5px 8px;border-radius:6px}.dirs button:hover,.crumbs button:hover{background:rgba(84,85,240,.1)}.crumbs{margin-bottom:8px;color:var(--muted);overflow-wrap:anywhere}.crumbs button{padding:2px 4px}

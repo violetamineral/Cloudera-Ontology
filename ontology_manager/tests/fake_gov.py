@@ -18,6 +18,7 @@ class Gov:
         self.tables, self.glossaries, self.terms, self.policies, self.calls, self.llm = {}, [], {}, [], [], {}
         self.extra = {}
         self.hive, self.query = [], {}
+        self.files, self.deny_files = [], False
         self.iceberg_type = True
         self.llm_token, self.cdp_public, self.issued = "", None, 0
         g = self
@@ -181,6 +182,16 @@ class Gov:
             return 200, self.policies
         if p == "/ranger/service/public/v2/api/service/cm_hive/policy":
             return 200, self.hive
+        if p in ("/ranger/service/public/v2/api/service/cm_hdfs/policy", "/ranger/service/public/v2/api/service/cm_ozone/policy"):
+            return 200, [x for x in self.files if x["service"] == p.split("/")[-2]]
+        if p.startswith("/ranger/service/public/v2/api/policy") and (b or {}).get("service") in ("cm_hdfs", "cm_ozone"):
+            if self.deny_files:
+                return 403, {"msgDesc": "denied"}
+            if m == "POST":
+                self.files.append({**b, "id": 900 + len(self.files)})
+                return 200, self.files[-1]
+            self.files = [b if x["id"] == int(p.rsplit("/", 1)[1]) else x for x in self.files]
+            return 200, b
         if p == "/ranger/service/public/v2/api/roles":
             return 200, [{"name": "analyst"}, {"name": "steward"}]
         if p == "/ranger/service/xusers/groups":

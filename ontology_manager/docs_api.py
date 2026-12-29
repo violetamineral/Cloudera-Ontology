@@ -4,6 +4,7 @@ from __future__ import annotations
 import base64
 import hashlib
 import os
+import posixpath
 import re
 import threading
 import time
@@ -15,10 +16,12 @@ from flask import Response, abort, jsonify, request
 import doc_extract as X
 import governance as gov
 import ontology
+import originals as O
 import settings_store as store
 import vectors as V
 from bulk import Entry
 from governance import GovError
+from hdfs import HdfsError, check_allowed, check_folder, clean_path, get_store, safe_filename
 from i18n import tr, tr_values
 
 SECRET_KEYS = ("docs:password", "docs:token", "docs:embed_token", "docs:model_token")
@@ -29,6 +32,7 @@ class ScoreError(GovError):
 
 A = None                    # app 모듈 (install 이 채운다)
 WRITE = threading.Lock()    # 문서 저장과 권한 변경이 서로 엇갈리지 않게 한 번에 하나만 한다
+WHO: dict = {}              # 저장소 → 앱이 쓰는 계정
 DLS: dict = {}              # OpenSearch 주소 → 문서 단위 권한 확인 결과
 
 
@@ -229,6 +233,87 @@ def caption(doc: X.Doc, step) -> None:
         doc.notes.append(tr("이미지가 많아 앞의 {0}개만 설명을 만들었습니다.", MAX_CAPTIONS))
 
 
+# ---------------------------------------------------------------- 원본 파일
+def raw_opts(d: dict) -> dict | None:
+    """원본을 둘 저장소와 폴더. 고르지 않았으면 None"""
+    kind = d.get("raw")
+    if kind not in ("hdfs", "ozone"):
+        return None
+    return {"storage": kind, "folder": check_folder(A.cfg(), kind, str(d.get("raw_dir") or "")), "sync": d.get("raw_sync") is not False}
+
+
+def services() -> dict:
+    s = A.conf()["doc_raw"]
+    return {"hdfs": s["hdfs_service"], "ozone": s["ozone_service"]}
+
+
+def raw_sync(u: str, storage: str, folder: str, cls: str, roles: list) -> str:
+    """등급 폴더를 준비하고, 그 폴더를 등급의 역할만 읽도록 Ranger 정책을 맞춘다."""
+    st = raw_store(storage)
+    top = raw_top(st, folder, cls)
+    return O.sync(A.ranger(u), services(), storage, top, cls, roles, raw_me(st, storage, folder), A.conf()["doc_raw"]["only"] is not False)
+
+
+def raw_me(st, storage: str, folder: str) -> str:
+    """앱이 저장소에서 쓰는 계정. 빈 폴더를 하나 만들어 주인이 누구인지 본다."""
+    if storage not in WHO:
+        probe = posixpath.join(folder, ".om_" + uuid.uuid4().hex[:8])
+        st.mkdirs(probe)
+        try:
+            WHO[storage] = st.owner(probe)
+        finally:
+            st.delete_dir(probe)
+    return WHO[storage]
+
+
+def raw_places() -> list:
+    """원본을 두는 곳: 기본 위치와, 이미 넣은 문서의 위치"""
+    s = A.conf()["doc_raw"]
+    got = [(s["storage"], s["folder"])] if s["storage"] and s["folder"] else []
+    return list(dict.fromkeys(got + [(r["raw"]["storage"], r["raw"]["folder"]) for r in registry().values() if r.get("raw")]))
+
+
+def keep_place(storage: str, folder: str) -> None:
+    """마지막으로 고른 위치를 기본값으로 기억한다."""
+    if os.environ.get("LOCK_SETTINGS") == "1":
+        return
+    with A.LOCK:
+        cur = A.conf()
+        if (cur["doc_raw"]["storage"], cur["doc_raw"]["folder"]) != (storage, folder):
+            cur["doc_raw"].update(storage=storage, folder=folder)
+            store.save(cur)
+
+
+def raw_top(st, folder: str, cls: str) -> str:
+    """등급 폴더. 원본에는 문서 권한이 걸리지 않으므로 등급마다 폴더를 나누고, 새로 만들 때는 앱 계정만 보게 한다."""
+    top = posixpath.join(folder, safe_filename(cls))
+    st.prepare(folder)
+    if not st.exists(top):
+        st.mkdirs(top)
+        st.private(top)
+    return top
+
+
+def raw_dir(st, folder: str, cls: str, index: str) -> str:
+    where = posixpath.join(raw_top(st, folder, cls), index)
+    st.mkdirs(where)
+    return where
+
+
+def raw_target(st, where: str, storage: str, name: str, ver: str, key: str, mine: str = "") -> str:
+    """원본 이름 그대로 두되, 다른 문서나 앱이 넣지 않은 파일은 덮어쓰지 않는다."""
+    path = posixpath.join(where, safe_filename(name))
+    used = any(k != key and (r.get("raw") or {}).get("path") == path and r["raw"]["storage"] == storage for k, r in registry().items())
+    if path != mine and (used or st.exists(path)):
+        stem, ext = posixpath.splitext(path)
+        path = f"{stem}_{ver}{ext}"
+    return path
+
+
+def raw_store(storage: str):
+    return get_store(A.cfg(), storage)
+
+
 def store_doc(c: V.Search, index: str, e: Entry, opts: dict, step) -> dict:
     cls, roles, size, over = opts["cls"], opts["roles"], opts["size"], opts["over"]
     step(tr("{0}: 글과 이미지 꺼내는 중", e.name))
@@ -253,11 +338,22 @@ def store_doc(c: V.Search, index: str, e: Entry, opts: dict, step) -> dict:
         for n, i in enumerate(used):
             step(tr("{0}: 이미지 임베딩 {1}/{2}", e.name, n, len(used)))
             pic[i] = embed_image(image=X.data_url(doc.images[i]))
-    made = c.ensure(index, len(vec[0]), opts["model"], opts["input"], im, len(next(iter(pic.values()), None) or embed_image("연결 확인")) if im else 0)
-    key, now = f"{index}/{did}", int(time.time())
+    key, now, tmp, raw = f"{index}/{did}", int(time.time()), "", None
     old = registry().get(key)
+    was = (old or {}).get("raw")
+    made = c.ensure(index, len(vec[0]), opts["model"], opts["input"], im, len(next(iter(pic.values()), None) or embed_image("연결 확인")) if im else 0)
+    if opts["raw"]:                         # 원본은 임시 이름으로 먼저 올리고, 색인이 끝나면 제 이름으로 바꾼다
+        step(tr("{0}: 원본 저장하는 중", e.name))
+        kind = opts["raw"]["storage"]
+        st = raw_store(kind)
+        where = raw_dir(st, opts["raw"]["folder"], cls, index)
+        mine = was["path"] if was and was["storage"] == kind else ""
+        path, tmp = raw_target(st, where, kind, e.name, ver, key, mine), posixpath.join(where, f".{ver}_{did}")
+        raw = {"storage": kind, "folder": opts["raw"]["folder"], "sync": opts["raw"]["sync"], "path": path, "uri": st.uri(path)}
+        st.put(e.local, tmp)
+    src = {"source_uri": raw["uri"]} if raw else {}
     rec = {"index": index, "doc_id": did, "version": ver, "name": e.name, "sha256": sha, "classification": cls, "roles": roles,
-           "chunks": len(parts), "images": list(iid.values()), "by": opts["by"], "at": now, "state": "ok"}
+           "chunks": len(parts), "images": list(iid.values()), "by": opts["by"], "at": now, "state": "ok", "raw": raw}
     acts = [("index", index + "_images", iid[i], {V.ROLE: roles, "doc_id": did, "doc_name": e.name, "classification": cls, "page": doc.images[i]["page"],
                                                  "mime": doc.images[i]["mime"], "data": base64.b64encode(doc.images[i]["data"]).decode(),
                                                  **({"image_vector": pic[i]} if im else {})}) for i in used]
@@ -268,7 +364,7 @@ def store_doc(c: V.Search, index: str, e: Entry, opts: dict, step) -> dict:
         text = "\n".join([p["text"], *(f"![{alt}]({x['url']})" for x in pics)])
         acts.append(("index", index, f"{did}-{ver}-{n}", {
             V.ROLE: roles, "doc_id": did, "doc_name": e.name, "doc_type": e.name.rsplit(".", 1)[-1].lower(), "classification": cls, "version": ver,
-            "sha256": sha, "chunk_no": n, "page": p["page"], "title": e.name.rsplit(".", 1)[0], "text": text, "images": pics, "image_ids": [x["id"] for x in pics], "loaded_at": now, "vector": v}))
+            "sha256": sha, "chunk_no": n, "page": p["page"], "title": e.name.rsplit(".", 1)[0], "text": text, "images": pics, "image_ids": [x["id"] for x in pics], "loaded_at": now, "vector": v, **src}))
     step(tr("{0}: 저장하는 중 (조각 {1}개, 이미지 {2}개)", e.name, len(parts), len(used)))
     try:
         bad = c.bulk(acts)
@@ -281,16 +377,41 @@ def store_doc(c: V.Search, index: str, e: Entry, opts: dict, step) -> dict:
         try:
             c.bulk([("delete", x, i, None) for x, i in V.ids_of(rec)])      # 일부만 들어간 문서를 남기지 않는다
         except GovError:
-            put_record(f"{key}!{ver}", {**rec, "state": "bad"})             # 못 지웠으면 목록에 남겨 다시 지울 수 있게 한다
+            put_record(f"{key}!{ver}", {**rec, "raw": None, "state": "bad"})    # 못 지웠으면 목록에 남겨 다시 지울 수 있게 한다
+        if tmp:
+            try:
+                st.remove(tmp)
+            except HdfsError:
+                pass
         raise
-    put_record(key, rec)
     note = list(doc.notes)
+    if raw:
+        try:
+            if was and was["storage"] == raw["storage"] and was["path"] == raw["path"]:
+                st.remove(raw["path"])
+            st.move(tmp, raw["path"])
+            if was and (was["storage"], was["path"]) != (raw["storage"], raw["path"]):
+                raw_store(was["storage"]).remove(was["path"])
+        except HdfsError as x:
+            if not note_exists(st, raw["path"]):
+                rec["raw"] = {**raw, "path": tmp, "uri": st.uri(tmp)}
+            note.append(tr("원본 파일을 정리하지 못했습니다. 지금 위치: {0} ({1})", rec["raw"]["uri"], x))
+    elif was:
+        note.append(tr("이번에는 원본을 저장하지 않았습니다. 예전 원본은 남아 있습니다: {0}", was["uri"]))
+    put_record(key, rec)
     if made and "nori" not in made:
         note.append(tr("OpenSearch 에 nori 플러그인이 없어 한국어를 두 글자씩 나눠 색인했습니다."))
     if old and c.bulk([("delete", x, i, None) for x, i in V.ids_of(old)]):
         put_record(f"{key}!{old['version']}", {**old, "state": "bad"})
         note.append(tr("예전 내용을 모두 지우지 못했습니다. 문서 권한 화면에서 '확인 필요' 문서를 지우세요."))
-    return {"name": e.name, "status": "완료", "chunks": len(parts), "images": len(used), "skipped": doc.skipped, "replaced": bool(old), "notes": note}
+    return {"name": e.name, "status": "완료", "chunks": len(parts), "images": len(used), "skipped": doc.skipped, "replaced": bool(old), "notes": note, "raw": (rec["raw"] or {}).get("uri", "")}
+
+
+def note_exists(st, path: str) -> bool:
+    try:
+        return st.exists(path)
+    except HdfsError:
+        return False
 
 
 def wrong(c: V.Search, rec: dict) -> int:
@@ -357,16 +478,24 @@ def install(mod) -> None:
         chosen = [s["files"][i] for i in d.get("files") or [] if i in s["files"]]
         if not chosen:
             raise GovError(tr("넣을 문서를 고르세요."))
-        opts = {"cls": cls, "roles": roles, "size": size, "over": over, "caption": bool(d.get("caption")), "by": u, "model": cfg["embed_model"], "input": cfg["embed_input"], "image_model": cfg["image_model"]}
-        c = client()
+        opts = {"cls": cls, "roles": roles, "size": size, "over": over, "caption": bool(d.get("caption")), "by": u, "model": cfg["embed_model"], "input": cfg["embed_input"], "image_model": cfg["image_model"], "raw": raw_opts(d)}
+        c, raw = client(), opts["raw"]
 
         def go(step):
             out = []
+            step(tr("연결 확인하는 중"))
+            embed(["연결 확인"])                # 토큰이 없으면 이미지 설명처럼 오래 걸리는 일을 하기 전에 멈춘다
+            c.call("GET", f"/{index}", ok=(404,))
+            if raw and raw["sync"]:             # 원본을 넣기 전에 폴더 권한부터 맞춘다. 못 맞추면 넣지 않는다
+                step(tr("원본 폴더의 Ranger 권한 맞추는 중"))
+                raw_sync(u, raw["storage"], raw["folder"], cls, roles)
+            if raw:
+                keep_place(raw["storage"], raw["folder"])
             with WRITE:
                 for e in chosen:
                     try:
                         out.append(store_doc(c, index, e, opts, step))
-                    except (GovError, X.DocError, ontology.OntologyError) as x:
+                    except (GovError, HdfsError, X.DocError, ontology.OntologyError) as x:
                         out.append({"name": e.name, "status": "실패", "error": str(x)})
             return {"results": out, "index": index}
         return A.start(u, go)
@@ -374,11 +503,11 @@ def install(mod) -> None:
     @app.get("/api/docs")
     def docs_list():
         admin()
-        rows = [{**{k: r[k] for k in ("index", "name", "classification", "roles", "chunks", "by", "at", "state")}, "id": k, "images": len(r["images"])}
+        rows = [{**{k: r[k] for k in ("index", "name", "classification", "roles", "chunks", "by", "at", "state")}, "id": k, "images": len(r["images"]), "raw": (r.get("raw") or {}).get("uri", "")}
                 for k, r in registry().items()]
         s = A.conf()
         return jsonify(docs=sorted(rows, key=lambda r: -r["at"]), classes=s["doc_classes"], dls=dls(), ext=X.EXT, ready=bool(s["docs"]["url"] and s["docs"]["embed_url"]),
-                       indexes=sorted({r["index"] for r in rows}))
+                       indexes=sorted({r["index"] for r in rows}), place={k: s["doc_raw"][k] for k in ("storage", "folder", "only")})
 
     @app.get("/api/docs/roles")
     def docs_roles():
@@ -406,6 +535,83 @@ def install(mod) -> None:
             store.save(cur)
         return jsonify(ok=True)
 
+    @app.post("/api/docs/dirs")
+    def docs_dirs():
+        """원본 폴더를 고르는 창. make 가 있으면 그 이름의 폴더를 만들고 그 안을 보여 준다."""
+        admin()
+        d, c = A.body(), A.cfg()
+        kind = "ozone" if d.get("storage") == "ozone" else "hdfs"
+        st, limit = get_store(c, kind), c.allowed_ozone if kind == "ozone" else c.allowed_hdfs
+        path = clean_path(str(d.get("path") or "/"))
+        if path != "/" or limit:
+            path = check_allowed(path if path != "/" else limit[0], limit)
+        name = str(d.get("make") or "").strip()
+        if name:
+            if "/" in name or name in (".", ".."):
+                raise GovError(tr("폴더 이름에 / 를 쓸 수 없습니다."))
+            path = check_folder(c, kind, posixpath.join(path, name))
+            st.prepare(path)
+            if st.exists(path):
+                raise GovError(tr("이미 있는 폴더입니다: {0}", path))
+            st.mkdirs(path)
+        rows = st.listdir(path)
+        dirs = sorted(posixpath.basename(x["이름"].rstrip("/")) for x in rows if x["이름"].endswith("/"))
+        return jsonify(path=path, uri=st.uri(path), dirs=dirs, files=len(rows) - len(dirs), depth=path.strip("/").count("/") + 1 if path != "/" else 0)
+
+    @app.post("/api/docs/raw")
+    def docs_raw_place():
+        admin()
+        raw = raw_opts(A.body())
+        if not raw:
+            raise GovError(tr("원본을 둘 저장소와 폴더를 고르세요."))
+        with A.LOCK:
+            cur = A.conf()
+            if os.environ.get("LOCK_SETTINGS") == "1":
+                abort(403, tr("설정 변경이 잠겨 있습니다."))
+            cur["doc_raw"].update(storage=raw["storage"], folder=raw["folder"], only=A.body().get("only") is not False)
+            store.save(cur)
+        return jsonify(ok=True)
+
+    @app.get("/api/docs/raw")
+    def docs_raw_view():
+        """등급마다 검색 역할과 원본 폴더의 Ranger 정책이 같은지"""
+        u, s, out, cache = admin(), A.conf(), [], {}
+        for kind, folder in raw_places():
+            for cls, roles in s["doc_classes"].items():
+                path = posixpath.join(folder, safe_filename(cls))
+                row = {"storage": kind, "folder": folder, "path": path, "cls": cls, "roles": roles, "action": "norole", "others": [], "error": ""}
+                try:
+                    if kind not in cache:
+                        cache[kind] = O.policies(A.ranger(u), services(), kind)
+                    if roles:
+                        got = O.plan(cache[kind], services()[kind], kind, path, cls, roles, "", s["doc_raw"]["only"] is not False)
+                        row.update(action=got["action"], others=got["others"], only=got["only"], name=got["policy"]["name"])
+                except GovError as e:
+                    row.update(action="error", error=str(e))
+                out.append(row)
+        return jsonify(place={k: s["doc_raw"][k] for k in ("storage", "folder", "only")}, rows=out, services=services())
+
+    @app.post("/api/docs/raw/sync")
+    def docs_raw_sync():
+        u = admin()
+
+        def go(step):
+            out = []
+            with WRITE:
+                for kind, folder in raw_places():
+                    for cls, roles in A.conf()["doc_classes"].items():
+                        if not roles:
+                            continue
+                        path = posixpath.join(folder, safe_filename(cls))
+                        step(tr("{0} 권한 바꾸는 중", path))
+                        try:
+                            raw_sync(u, kind, folder, cls, roles)
+                            out.append({"name": path, "status": "완료"})
+                        except (GovError, HdfsError) as x:
+                            out.append({"name": path, "status": "실패", "error": str(x)})
+            return {"results": out}
+        return A.start(u, go)
+
     @app.post("/api/docs/access")
     def docs_access():
         """임베딩은 그대로 두고 등급과 역할만 바꾼다."""
@@ -420,24 +626,36 @@ def install(mod) -> None:
                     if not r:
                         continue
                     step(tr("{0} 권한 바꾸는 중", r['name']))
-                    new = {**r, "classification": cls, "roles": roles}
+                    new, raw, src = {**r, "classification": cls, "roles": roles}, r.get("raw"), {}
                     put_record(k, {**new, "state": "bad"})      # 도중에 멈춰도 '확인 필요' 로 남는다
                     try:
+                        if raw:                 # 원본도 새 등급의 폴더로 옮긴다. 먼저 옮겨야 좁힐 때 원본이 넓은 폴더에 남지 않는다
+                            st = raw_store(raw["storage"])
+                            if raw.get("sync"):
+                                raw_sync(u, raw["storage"], raw["folder"], cls, roles)
+                            where = raw_dir(st, raw["folder"], cls, r["index"])
+                            if posixpath.dirname(raw["path"]) != where:
+                                path = raw_target(st, where, raw["storage"], r["name"], r["version"], k)
+                                st.move(raw["path"], path)
+                                new["raw"] = {**raw, "path": path, "uri": st.uri(path)}
+                                put_record(k, {**new, "state": "bad"})
+                            src = {"source_uri": new["raw"]["uri"]}
                         # 이미지를 먼저 바꾼다. 좁힐 때 본문의 링크로 이미지가 열리는 시간을 줄인다
-                        bad = c.bulk([("update", x, i, {"doc": {V.ROLE: roles, "classification": cls}}) for x, i in reversed(V.ids_of(r))])
+                        bad = c.bulk([("update", x, i, {"doc": {V.ROLE: roles, "classification": cls, **(src if x == r["index"] else {})}}) for x, i in reversed(V.ids_of(r))])
                         n = len(bad) or wrong(c, new)
                         if n:
                             raise GovError(tr("{0}건의 권한이 바뀌지 않았습니다. 다시 시도하세요. {1}", n, bad[0][1] if bad else ''))
                         put_record(k, {**new, "state": "ok"})
                         out.append({"name": r["name"], "status": "완료"})
-                    except GovError as x:
+                    except (GovError, HdfsError) as x:
                         out.append({"name": r["name"], "status": "실패", "error": str(x)})
             return {"results": out}
         return A.start(u, go)
 
     @app.post("/api/docs/delete")
     def docs_delete():
-        u, c, ids = admin(), client(), [str(i) for i in A.body().get("ids") or []]
+        u, c, d = admin(), client(), A.body()
+        ids, also = [str(i) for i in d.get("ids") or []], d.get("raw") is True
 
         def go(step):
             out = []
@@ -451,9 +669,14 @@ def install(mod) -> None:
                         left = c.bulk([("delete", x, i, None) for x, i in V.ids_of(r)]) or c.roles_of(V.ids_of(r))
                         if left:
                             raise GovError(tr("{0}건이 지워지지 않았습니다. 다시 시도하세요.", len(left)))
+                        note, raw = [], r.get("raw")
+                        if raw and also:
+                            raw_store(raw["storage"]).remove(raw["path"])
+                        elif raw:
+                            note.append(tr("원본은 남아 있습니다: {0}", raw["uri"]))
                         put_record(k, None)
-                        out.append({"name": r["name"], "status": "완료"})
-                    except GovError as x:
+                        out.append({"name": r["name"], "status": "완료", "notes": note})
+                    except (GovError, HdfsError) as x:
                         out.append({"name": r["name"], "status": "실패", "error": str(x)})
             return {"results": out}
         return A.start(u, go)
