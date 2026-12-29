@@ -1,0 +1,19 @@
+name: Apply update
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/apply-update.yml']
+permissions:
+  contents: write
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          echo "157556fb3b154a8845fff066fdac8ba73184e4e211e08ec25ac90a577dd546b3  ontology_update_6.zip" | sha256sum -c
+          unzip -o ontology_update_6.zip
+          git rm -q --cached ontology_update_6.zip && rm ontology_update_6.zip
+          git add -A
+          git -c user.name=Sohee -c user.email=68264480+violetamineral@users.noreply.github.com commit -m "Keep source files in HDFS or Ozone with matching Ranger access, folder browser, retry"
+          git push
