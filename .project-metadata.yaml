@@ -61,6 +61,26 @@ environment_variables:
     default: ""
     description: "사설 인증서를 쓸 때만: CA 인증서 파일 경로 (예: /home/cdsw/ca.pem)"
     required: false
+  OPENSEARCH_URL:
+    default: ""
+    description: "OpenSearch(Cloudera Semantic Search) 주소. 문서 적재를 쓸 때만"
+    required: false
+  EMBED_BASE_URL:
+    default: ""
+    description: "임베딩 주소 (…/v1). GPU 가 없으면 model_server 를 앱으로 띄운 주소"
+    required: false
+  EMBED_MODEL:
+    default: ""
+    description: "텍스트 임베딩 모델 ID (예: BAAI/bge-m3)"
+    required: false
+  IMAGE_EMBED_MODEL:
+    default: ""
+    description: "이미지 임베딩 모델 ID (선택, 예: google/siglip2-base-patch16-224)"
+    required: false
+  RERANK_MODEL:
+    default: ""
+    description: "리랭커 모델 ID (선택, 예: BAAI/bge-reranker-v2-m3)"
+    required: false
 
 tasks:
   - type: run_session

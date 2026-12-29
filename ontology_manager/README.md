@@ -2,7 +2,7 @@
 
 **한국어** | [English](README.en.md)
 
-데이터 적재 → 온톨로지 자동 생성 또는 온톨로지 구성 → 온톨로지 그래프 → 권한 설정을 한 화면에서 이어서 하는 CAI Application 입니다 (Flask + HTML/CSS/JS).
+데이터 적재 → 온톨로지 자동 생성 또는 온톨로지 구성 → 권한 설정 → 온톨로지 그래프를 한 화면에서 이어서 하는 CAI Application 입니다 (Flask + HTML/CSS/JS).
 
 화면을 보며 따라가려면 [첫 README](../README.md) 를 보세요.
 
@@ -11,8 +11,8 @@
 | 데이터 적재 | HDFS/Ozone 폴더에 데이터와 DDL 을 올리고 Impala Iceberg v2 테이블을 만듭니다 (일괄 / 단건) |
 | 온톨로지 자동 생성 | 업무지시서나 용어집 없이 테이블 구조(원하면 데이터 몇 행)만 보고 분류, 태그, 용어, 관계, 권한을 제안합니다. 확인하고 적용하는 방법은 온톨로지 구성과 같습니다 |
 | 온톨로지 구성 | 업무지시서와 정의서(docx, xlsx, md, txt)를 테이블·컬럼과 매핑해 Atlas 분류(태그), 용어, 테이블 관계를 제안하고, 확인한 것만 적용합니다 |
-| 온톨로지 그래프 | Atlas 에서 읽은 테이블을 관계와 리니지로 이어 보여 줍니다. 테이블을 누르면 컬럼, 태그, 용어, Ranger 정책, 리니지가 나옵니다. 관계를 등록·해제할 수 있습니다 |
 | 권한 설정 | 적용한 태그로 Ranger 태그 정책(조회 허용 / 차단 / 마스킹)을 만듭니다 |
+| 온톨로지 그래프 | Atlas 에서 읽은 테이블을 관계와 리니지로 이어 보여 줍니다. 테이블을 누르면 컬럼, 태그, 용어, Ranger 정책, 리니지가 나옵니다. 관계를 등록·해제할 수 있습니다 |
 | 관리 | 기본 설정: 연결 상태 확인, 기본 연결과 DB, LLM 토큰. 고급 설정: Impala, 스토리지(HDFS·Ozone), 문서 검색, 온톨로지(Atlas·Ranger), LLM, 작업 |
 
 ## 화면 언어
@@ -70,7 +70,11 @@ PDF, Word, PowerPoint, 한글(HWPX), TXT, MD 의 글과 이미지를 꺼내 Open
 
 - 준비: 관리 > 고급 설정 > 문서 검색 에서 OpenSearch 와 임베딩 엔드포인트를 연결하고, 권한 설정 > 문서 권한 에서 등급별 역할을 정합니다.
 - 권한: 7.3.2 의 문서 단위 권한(Technical Preview)이 보는 `ranger_role` 필드에 역할을 저장합니다. 역할이 없는 문서는 모두에게 보이므로 저장하지 않습니다. 실제 차단은 OpenSearch 의 Ranger 플러그인이 하며, '권한 적용 확인' 으로 켜져 있는지 볼 수 있습니다.
+- 검색: 키워드(BM25), 텍스트 벡터, 이미지 벡터를 따로 검색해 순위로 합치고(RRF), 리랭커가 있으면 앞의 후보를 다시 정렬합니다. 이미지 벡터는 질문에 사진, 그림, 도면 같은 말이 있을 때만 쓰고, 이때는 이미지 결과와 글 결과를 번갈아 보여 줍니다.
+- 색인: nori 와 ICU 플러그인이 있으면 형태소로 나누고 전각 문자를 통일합니다. 없으면 두 글자씩 나눕니다. `RJ-104` 같은 코드는 `text.ident` 에 통째로 색인합니다.
+- 모델: GPU 가 없으면 `model_server/` 를 CAI 앱으로 띄워 세 모델을 함께 쓸 수 있습니다 ([안내](../model_server/README.md)).
+- 예전 버전으로 만든 인덱스는 검색은 되지만 문서를 더 넣을 수 없습니다. 새 인덱스 이름으로 다시 넣으세요.
 - 인덱스: `docs_이름` 에 본문 조각, `docs_이름_images` 에 이미지가 들어갑니다. 두 인덱스에 같은 역할을 저장합니다.
 - 이미지 링크: 조각의 `text` 끝에 `![문서명](/doc-image/인덱스/이미지ID)`, `images` 필드에 `{id, url, page, caption}` 이 들어갑니다. 상대 주소이므로 챗봇도 같은 경로를 두고, 묻는 사람의 권한으로 `_search`(ids) 를 불러 이미지를 돌려주면 됩니다. `GET /인덱스/_doc/ID` 는 문서 단위 권한이 걸리지 않으므로 쓰면 안 됩니다.
 - 원본 파일은 저장하지 않습니다. 넣은 문서의 이름, 역할, id 목록은 앱의 데이터 폴더 `documents.json` 에 있으며, 역할 변경과 삭제에 필요하므로 지우지 마세요.
-- 환경변수(선택): OPENSEARCH_URL, OPENSEARCH_AUTH(kerberos/basic/knox), OPENSEARCH_USER, OPENSEARCH_PASSWORD, EMBED_BASE_URL, EMBED_MODEL, EMBED_INPUT(none/e5/nvidia)
+- 환경변수(선택): OPENSEARCH_URL, OPENSEARCH_AUTH(kerberos/basic/knox), OPENSEARCH_USER, OPENSEARCH_PASSWORD, EMBED_BASE_URL, EMBED_MODEL, EMBED_INPUT(none/e5/nvidia), EMBED_API_KEY, IMAGE_EMBED_MODEL, IMAGE_EMBED_BASE_URL, RERANK_MODEL, RERANK_BASE_URL, RERANK_TOP(30)

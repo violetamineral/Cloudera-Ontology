@@ -64,7 +64,7 @@ function lineageWork(r, table, src) {
 }
 
 async function pageGraph(box) {
-  const err = h('div'), stage = h('div'); put(box, err, stage, h('div', { class: 'next', style: 'margin-top:14px' }, btn(T('다음: 권한 설정'), () => go('perm', 'make'), { cls: 'pri' })));
+  const err = h('div'), stage = h('div'); put(box, err, stage);
   try { G.scopes = G.scopes || await api('graph/scopes'); } catch (e) { fail(err, e); return; }
   const show = { relation: true, guess: true, lineage: true }; let zoom = 0;
   await draw();

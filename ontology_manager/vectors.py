@@ -22,6 +22,7 @@ ROLE = "ranger_role"                # 7.3.2 문서 단위 권한이 보는 필�
 PREFIX = "docs_"
 INDEX = re.compile(r"docs_[a-z0-9][a-z0-9_-]{0,60}")
 ROLE_NAME = re.compile(r"[\w][\w .@-]{0,127}")
+LINK = re.compile(r"!\[[^\]]*\]\(/doc-image/[^)]*\)")
 IMAGE_ID = re.compile(r"[0-9a-f]{16}-[0-9a-f]{8}-[0-9a-f]{16}")
 AUTH = {"kerberos": "Kerberos (앱 배포자의 티켓)", "basic": "아이디와 비밀번호", "knox": "Knox 토큰"}
 INPUT = {"none": "그대로 보냄", "e5": "E5 방식 (query: / passage: 를 앞에 붙임)", "nvidia": "NVIDIA 방식 (input_type 을 함께 보냄)"}
@@ -50,31 +51,32 @@ def role_names(v) -> list:
     return out
 
 
-# ---------------------------------------------------------------- 임베딩
-def embed(docs: dict, llm: dict, ca: str, secrets: dict, texts: list, query: bool = False) -> list:
-    base, model = docs["embed_url"].rstrip("/"), docs["embed_model"]
-    if not base or not model:
-        raise GovError(tr("임베딩 엔드포인트 주소와 모델을 관리 > 문서 검색 에서 입력하세요."))
+# ---------------------------------------------------------------- 임베딩과 리랭커
+def model_token(docs: dict, llm: dict, ca: str, secrets: dict, base: str) -> tuple:
+    """→ (토큰, 자동 발급인지). 토큰은 입력할 때 정한 서버로만 보낸다."""
+    host = urlsplit(base).netloc
+    if host == urlsplit(docs["embed_url"]).netloc:
+        if secrets.get("docs:embed_token"):
+            return secrets["docs:embed_token"], False
+        if os.environ.get("EMBED_API_KEY") and docs["embed_url"].rstrip("/") == os.environ.get("EMBED_BASE_URL", "").strip().rstrip("/"):
+            return os.environ["EMBED_API_KEY"], False
+    elif secrets.get("docs:model_token"):
+        return secrets["docs:model_token"], False
+    if llm.get("auth") == "cdp":
+        return ontology.cdp_token(llm, ca, secrets), True
+    if host == urlsplit(llm["base_url"]).netloc:
+        return ontology._fixed_token(llm, secrets), False      # LLM 토큰은 LLM 과 같은 서버로만 보낸다
+    raise GovError(tr("임베딩 토큰이 없습니다. 관리 > 문서 검색 에서 토큰을 입력하거나, LLM 인증을 CDP Access Key 로 바꾸세요."))
+
+
+def model_post(docs: dict, llm: dict, ca: str, secrets: dict, base: str, path: str, body: dict):
+    base = base.rstrip("/")
     if not base.startswith("https://") and not local(base):
         raise GovError(tr("임베딩 주소는 https:// 로 시작해야 합니다."))
-    auto = False
-    if secrets.get("docs:embed_token"):
-        tok = secrets["docs:embed_token"]
-    elif llm.get("auth") == "cdp":
-        tok, auto = ontology.cdp_token(llm, ca, secrets), True
-    elif urlsplit(base).netloc == urlsplit(llm["base_url"]).netloc:
-        tok = ontology._fixed_token(llm, secrets)       # LLM 토큰은 LLM 과 같은 서버로만 보낸다
-    else:
-        raise GovError(tr("임베딩 토큰이 없습니다. 관리 > 문서 검색 에서 토큰을 입력하거나, LLM 인증을 CDP Access Key 로 바꾸세요."))
-    mode = docs["embed_input"]
-    if mode == "e5":
-        texts = [("query: " if query else "passage: ") + t for t in texts]
-    body = {"model": model, "input": texts, "encoding_format": "float"}
-    if mode == "nvidia":
-        body.update(input_type="query" if query else "passage", truncate="END")
+    tok, auto = model_token(docs, llm, ca, secrets, base)
 
     def post(url, t):
-        return requests.post(url + "/embeddings", json=body, headers={"Authorization": f"Bearer {t}"}, timeout=180,
+        return requests.post(url + path, json=body, headers={"Authorization": f"Bearer {t}"}, timeout=180,
                              verify=ca_verify(ca), allow_redirects=False)
     try:
         r = post(base, tok)
@@ -82,7 +84,8 @@ def embed(docs: dict, llm: dict, ca: str, secrets: dict, texts: list, query: boo
             tok = ontology.cdp_token(llm, ca, secrets, force=True)
             r = post(base, tok)
         if r.status_code == 404 and base.endswith("/v1") and not base.endswith("/openai/v1"):
-            r = post(base[:-3] + "/openai/v1", tok)
+            again = post(base[:-3] + "/openai/v1", tok)
+            r = again if again.status_code != 404 else r
     except requests.RequestException as e:
         raise GovError(tr("임베딩 연결 실패: {0}", type(e).__name__)) from e
     if r.status_code in (301, 302, 303, 307, 401, 403):
@@ -90,16 +93,91 @@ def embed(docs: dict, llm: dict, ca: str, secrets: dict, texts: list, query: boo
     if r.status_code != 200:
         raise GovError(tr("임베딩 호출 실패 (HTTP {0}): {1}", r.status_code, r.text[:300]))
     try:
-        out = [d["embedding"] for d in sorted(r.json()["data"], key=lambda d: d.get("index", 0))]
+        return r.json()
+    except ValueError as e:
+        raise GovError(tr("임베딩 응답 형식이 OpenAI 와 다릅니다. 엔드포인트 주소를 확인하세요.")) from e
+
+
+def vectors_of(d, n: int) -> list:
+    try:
+        out = [x["embedding"] for x in sorted(d["data"], key=lambda x: x.get("index", 0))]
         dims = {len(v) for v in out}
     except (ValueError, KeyError, TypeError) as e:
         raise GovError(tr("임베딩 응답 형식이 OpenAI 와 다릅니다. 엔드포인트 주소를 확인하세요.")) from e
-    if len(out) != len(texts) or len(dims) != 1 or not dims.pop():
+    if len(out) != n or len(dims) != 1 or not dims.pop():
         raise GovError(tr("임베딩 개수나 차원이 요청과 맞지 않습니다."))
     return out
 
 
+def embed(docs: dict, llm: dict, ca: str, secrets: dict, texts: list, query: bool = False) -> list:
+    base, model, mode = docs["embed_url"], docs["embed_model"], docs["embed_input"]
+    if not base or not model:
+        raise GovError(tr("임베딩 엔드포인트 주소와 모델을 관리 > 문서 검색 에서 입력하세요."))
+    if mode == "e5":
+        texts = [("query: " if query else "passage: ") + t for t in texts]
+    body = {"model": model, "input": texts, "encoding_format": "float"}
+    if mode == "nvidia":
+        body.update(input_type="query" if query else "passage", truncate="END")
+    return vectors_of(model_post(docs, llm, ca, secrets, base, "/embeddings", body), len(texts))
+
+
+def embed_image(docs: dict, llm: dict, ca: str, secrets: dict, text: str = "", image: str = "") -> list:
+    """이미지(data URL)나 글을 이미지 모델의 벡터로 바꾼다. vLLM 의 멀티모달 임베딩과 같은 형식으로 보낸다."""
+    part = {"type": "image_url", "image_url": {"url": image}} if image else {"type": "text", "text": text}
+    body = {"model": docs["image_model"], "messages": [{"role": "user", "content": [part]}], "encoding_format": "float"}
+    return vectors_of(model_post(docs, llm, ca, secrets, docs["image_url"] or docs["embed_url"], "/embeddings", body), 1)[0]
+
+
+def rerank(docs: dict, llm: dict, ca: str, secrets: dict, query: str, texts: list) -> list:
+    """→ 글마다의 관련도 점수 (texts 와 같은 순서)"""
+    d = model_post(docs, llm, ca, secrets, docs["rerank_url"] or docs["embed_url"], "/rerank", {"model": docs["rerank_model"], "query": query, "documents": texts})
+    try:
+        got = {int(x["index"]): float(x["relevance_score"]) for x in d["results"]}
+        return [got[i] for i in range(len(texts))]
+    except (KeyError, TypeError, ValueError) as e:
+        raise GovError(tr("리랭커 응답 형식이 다릅니다. 엔드포인트 주소와 모델을 확인하세요.")) from e
+
+
+# ---------------------------------------------------------------- 인덱스 구조와 순위 결합
+POOL = 100                          # 검색 방법마다 가져올 후보 수
+OVER = 8                            # 벡터 검색은 권한을 적용하기 전에 후보를 뽑으므로 여유 있게 요청한다
+RRF_K = 60
+ANALYZERS = ("nori+icu", "nori", "cjk")
+IMAGE_WORDS = re.compile(r"이미지|사진|그림|도면|도표|도식|화면|차트|그래프|\b(image|photo|picture|figure|drawing|diagram|chart)s?\b", re.I)
+
+
+def analysis(kind: str) -> dict:
+    """본문용(om_text)과 코드용(om_ident) 분석기. 코드는 RJ-104 처럼 쪼개지 않고 통째로 색인한다."""
+    chars = ["icu_normalizer"] if "icu" in kind else []
+    text = {"type": "custom", "char_filter": chars, "tokenizer": "om_nori", "filter": ["nori_part_of_speech", "lowercase"]} if "nori" in kind else {"type": "cjk"}
+    return {"analyzer": {"om_text": text, "om_ident": {"type": "custom", "char_filter": chars, "tokenizer": "om_ident", "filter": ["lowercase"]}},
+            "tokenizer": {**({"om_nori": {"type": "nori_tokenizer", "decompound_mode": "mixed"}} if "nori" in kind else {}),
+                          "om_ident": {"type": "pattern", "pattern": r"(?=[A-Za-z_./-]*\d)[A-Za-z0-9]+(?:[-_./][A-Za-z0-9]+)*", "group": 0}}}
+
+
+def knn_field(dim: int) -> dict:
+    return {"type": "knn_vector", "dimension": dim, "method": {"name": "hnsw", "engine": "lucene", "space_type": "cosinesimil"}}
+
+
+def rrf(ranked: list) -> dict:
+    """[(이름, [id, ...])] → {id: (합산 점수, {이름: 순위})}. 점수의 크기가 서로 다른 검색 결과를 순위만으로 합친다."""
+    out: dict = {}
+    for name, keys in ranked:
+        for n, k in enumerate(dict.fromkeys(keys), 1):
+            s, r = out.get(k, (0.0, {}))
+            out[k] = (s + 1 / (RRF_K + n), {**r, name: n})
+    return out
+
+
 # ---------------------------------------------------------------- OpenSearch
+def weave(pics: list, words: list) -> list:
+    """그림을 찾는 질문이면 이미지 결과와 글 결과를 번갈아 놓는다. 순위를 그냥 합치면 그림만 맞는 문서가 글 순위에 밀려 사라진다."""
+    out: dict = {}
+    for n in range(max(len(pics), len(words))):
+        out.update(dict.fromkeys(pics[n:n + 1] + words[n:n + 1]))
+    return list(out)
+
+
 class Search(Rest):
     name = "OpenSearch"
 
@@ -115,36 +193,54 @@ class Search(Rest):
         d = self.call("GET", f"/{name}", ok=(404,))
         return d.get(name) or next(iter(d.values()), None) if d else None
 
-    def ensure(self, name: str, dim: int, model: str, mode: str) -> bool:
-        """본문용과 이미지용 인덱스를 준비한다. 이미 있으면 임베딩 모델과 권한 필드가 맞는지 확인한다."""
-        old, made = self.index(name), False
+    def ensure(self, name: str, dim: int, model: str, mode: str, image_model: str = "", image_dim: int = 0) -> str:
+        """본문용과 이미지용 인덱스를 준비한다. 이미 있으면 모델과 구조가 맞는지 확인한다. 새로 만들었으면 쓴 분석기 이름을 돌려준다."""
+        old, made = self.index(name), ""
         if old:
             m = old.get("mappings") or {}
             prop, meta = m.get("properties") or {}, (m.get("_meta") or {}).get("om") or {}
             if (prop.get(ROLE) or {}).get("type") != "keyword" or (prop.get("vector") or {}).get("type") != "knn_vector" or not meta:
                 raise GovError(tr("{0} 은 이 앱이 만든 인덱스가 아닙니다. 다른 이름을 쓰세요.", name))
+            if meta.get("v") != 2:
+                raise GovError(tr("{0} 은 예전 구조의 인덱스라 이미지 벡터와 코드 검색을 쓸 수 없습니다. 새 인덱스 이름으로 다시 넣으세요.", name))
             if prop["vector"].get("dimension") != dim or meta.get("model") != model or meta.get("input") != mode:
                 raise GovError(tr("{0} 은 다른 임베딩 설정({1}, {2}차원)으로 만들었습니다. 새 인덱스를 쓰세요.", name, meta.get('model'), prop['vector'].get('dimension')))
+            if (meta.get("image_model") or "") != image_model:
+                raise GovError(tr("{0} 은 다른 이미지 모델({1})로 만들었습니다. 새 인덱스를 쓰세요.", name, meta.get("image_model") or "-"))
         else:
-            key, off = {"type": "keyword"}, {"type": "object", "enabled": False}
-            self.call("PUT", f"/{name}", body={
-                "settings": {"index": {"knn": True, "number_of_shards": 1}, "analysis": {"analyzer": {"default": {"type": "cjk"}}}},
-                "mappings": {"dynamic": False, "_meta": {"om": {"model": model, "input": mode, "v": 1}}, "properties": {
-                    ROLE: key, "doc_id": key, "doc_name": key, "doc_type": key, "classification": key, "version": key, "sha256": key,
-                    "chunk_no": {"type": "integer"}, "page": {"type": "integer"}, "loaded_at": {"type": "date", "format": "epoch_second"},
-                    "text": {"type": "text"}, "images": off,
-                    "vector": {"type": "knn_vector", "dimension": dim, "method": {"name": "hnsw", "engine": "lucene", "space_type": "cosinesimil"}}}}})
-            made = True
+            made = self._create(name, dim, {"model": model, "input": mode, "image_model": image_model, "v": 2})
         img = self.index(name + "_images")
-        if img and (((img.get("mappings") or {}).get("properties") or {}).get(ROLE) or {}).get("type") != "keyword":
+        props = ((img or {}).get("mappings") or {}).get("properties") or {}
+        if img and (props.get(ROLE) or {}).get("type") != "keyword":
             raise GovError(tr("{0}_images 에 권한 필드가 없습니다. 다른 이름을 쓰세요.", name))
+        if img and image_model and (props.get("image_vector") or {}).get("dimension") != image_dim:
+            raise GovError(tr("{0}_images 에 이미지 벡터를 넣을 수 없습니다. 새 인덱스를 쓰세요.", name))
         if not img:
             key = {"type": "keyword"}
             self.call("PUT", f"/{name}_images", body={
-                "settings": {"index": {"number_of_shards": 1}},
+                "settings": {"index": {"number_of_shards": 1, **({"knn": True} if image_model else {})}},
                 "mappings": {"dynamic": False, "properties": {ROLE: key, "doc_id": key, "doc_name": key, "classification": key, "mime": key,
-                                                              "page": {"type": "integer"}, "data": {"type": "binary"}}}})
+                                                              "page": {"type": "integer"}, "data": {"type": "binary"},
+                                                              **({"image_vector": knn_field(image_dim)} if image_model else {})}}})
         return made
+
+    def _create(self, name: str, dim: int, meta: dict) -> str:
+        """nori 와 ICU 플러그인이 없으면 있는 것만으로 만든다."""
+        key, off = {"type": "keyword"}, {"type": "object", "enabled": False}
+        for kind in ANALYZERS:
+            text = {"type": "text", "analyzer": "om_text", "fields": {"ident": {"type": "text", "analyzer": "om_ident"}}}
+            try:
+                self.call("PUT", f"/{name}", body={
+                    "settings": {"index": {"knn": True, "number_of_shards": 1}, "analysis": analysis(kind)},
+                    "mappings": {"dynamic": False, "_meta": {"om": {**meta, "analyzer": kind}}, "properties": {
+                        ROLE: key, "doc_id": key, "doc_name": key, "doc_type": key, "classification": key, "version": key, "sha256": key,
+                        "chunk_no": {"type": "integer"}, "page": {"type": "integer"}, "loaded_at": {"type": "date", "format": "epoch_second"},
+                        "title": text, "text": text, "images": off, "image_ids": key, "vector": knn_field(dim)}}})
+                return kind
+            except GovError as e:
+                if kind == ANALYZERS[-1] or not re.search(r"nori|icu|tokenizer|analy[sz]er|char_filter", str(e), re.I):
+                    raise
+        return ""
 
     def bulk(self, actions: list) -> list:
         """actions: [(동작, 인덱스, id, 본문|None)] → 실패한 (id, 이유) 목록. 없는 문서 지우기는 실패로 보지 않는다."""
@@ -179,16 +275,47 @@ class Search(Rest):
             out.update({(x["_index"], x["_id"]): (x.get("_source") or {}).get(ROLE) or [] for x in d.get("docs") or [] if x.get("found")})
         return out
 
-    def search(self, name: str, text: str, vector: list, k: int = 8, roles: list | None = None) -> list:
-        knn = {"vector": vector, "k": max(k, 20)}
-        flt = [{"terms": {ROLE: roles}}] if roles else []
-        if flt:
-            knn["filter"] = flt[0]
-        d = self.call("POST", f"/{name}/_search", body={
-            "size": k, "_source": {"excludes": ["vector"]},
-            "query": {"bool": {"filter": flt, "minimum_should_match": 1, "should": [
-                {"knn": {"vector": knn}}, {"match": {"text": {"query": text, "boost": .05}}}]}}}) or {}
-        return [{"score": round(h.get("_score") or 0, 3), **h["_source"]} for h in (d.get("hits") or {}).get("hits") or []]
+    def meta(self, name: str) -> dict:
+        return (((self.index(name) or {}).get("mappings") or {}).get("_meta") or {}).get("om") or {}
+
+    def _hits(self, name: str, query: dict, size: int, source) -> list:
+        d = self.call("POST", f"/{name}/_search", body={"size": size, "_source": source, "query": query}) or {}
+        return (d.get("hits") or {}).get("hits") or []
+
+    def search(self, name: str, text: str, vector: list, k: int = 8, roles: list | None = None, image_vector: list | None = None, scorer=None, top: int = 30) -> list:
+        """키워드, 텍스트 벡터, 이미지 벡터를 따로 검색해 RRF 로 합치고, scorer(질문, [글]) 가 있으면 앞의 top 개를 다시 정렬한다.
+        이미지 벡터가 있으면 이미지 결과와 글 결과를 번갈아 놓는다.
+        OpenSearch 의 hybrid 질의는 문서 권한이 걸린 사용자에게 오류가 날 수 있어 쓰지 않는다. 모든 질의가 _search 라 권한이 각각 걸린다."""
+        flt = {"terms": {ROLE: roles}} if roles else None
+        only = {"filter": [flt]} if flt else {}
+
+        def near(field, v):
+            return {"knn": {field: {"vector": v, "k": POOL * OVER, **({"filter": flt} if flt else {})}}}
+        src, docs, ranked = {"excludes": ["vector"]}, {}, []
+        for leg, q in (("keyword", {"bool": {**only, "must": [{"multi_match": {"query": text, "type": "most_fields", "fields": ["text", "title^2", "text.ident^3", "title.ident^3"]}}]}}),
+                       ("vector", near("vector", vector))):
+            hits = self._hits(name, q, POOL, src)
+            docs.update({h["_id"]: h["_source"] for h in hits})
+            ranked.append((leg, [h["_id"] for h in hits]))
+        if image_vector:
+            ids = [h["_id"] for h in self._hits(name + "_images", near("image_vector", image_vector), POOL, False)]
+            if ids:                         # 찾은 이미지가 붙어 있는 조각을 이미지 순위대로 놓는다
+                pos = {i: n for n, i in enumerate(ids)}
+                hits = self._hits(name, {"bool": {**only, "must": [{"terms": {"image_ids": ids}}]}}, 500, src)
+                hits.sort(key=lambda h: min(pos.get(i, len(ids)) for i in h["_source"].get("image_ids") or [""]))
+                docs.update({h["_id"]: h["_source"] for h in hits})
+                ranked.append(("image", [h["_id"] for h in hits]))
+        full = rrf(ranked)
+        pics = dict(ranked).get("image", [])
+        # 글 순위: 키워드와 텍스트 벡터만 합치고, 리랭커는 글만 읽으므로 여기에만 쓴다
+        words = [i for i, _ in sorted(rrf([x for x in ranked if x[0] != "image"]).items(), key=lambda x: -x[1][0])][:POOL]
+        done = {}
+        if scorer and words:
+            head = words[:max(k, top)]
+            done = dict(zip(head, scorer(text, [f"{docs[i]['doc_name']}\n{LINK.sub('', docs[i]['text'])}" for i in head])))
+            words = sorted(head, key=lambda i: -done[i])
+        order = weave(pics, words)[:k]
+        return [{"score": round(done.get(i, full[i][0]), 4), "reranked": i in done, "ranks": full[i][1], **docs[i]} for i in order]
 
     def image(self, name: str, iid: str):
         d = self.call("POST", f"/{name}_images/_search", body={"size": 1, "query": {"ids": {"values": [iid]}}}, ok=(404,)) or {}

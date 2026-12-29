@@ -22,6 +22,8 @@ class Search:
     def __init__(self):
         self.idx, self.docs, self.calls, self.inputs = {}, {}, [], []
         self.dls, self.roles, self.dim, self.fail_ids = True, ["doc_public", "doc_secret"], 64, lambda op, i: False
+        self.pictures, self.reranks, self.plugins = {}, [], ("nori", "icu")
+        self.rerank = lambda b: (200, {"results": [{"index": i, "relevance_score": sum(x * y for x, y in zip(vector(b["query"]), vector(t)))} for i, t in enumerate(b["documents"])]})
         s = self
 
         class H(BaseHTTPRequestHandler):
@@ -34,7 +36,14 @@ class Search:
                 if p.endswith("/embeddings"):
                     b = json.loads(raw)
                     s.inputs.append(b)
+                    if "messages" in b:         # 이미지 모델: 그림이면 등록한 뜻(s.pictures)을, 글이면 글을 벡터로
+                        c = b["messages"][0]["content"][0]
+                        b = {"input": [c.get("text") or s.pictures.get(c["image_url"]["url"], "?")]}
                     out = 200, {"data": [{"index": i, "embedding": vector(t, s.dim)} for i, t in reversed(list(enumerate(b["input"])))]}
+                elif p.endswith("/rerank"):
+                    b = json.loads(raw)
+                    s.reranks.append(b)
+                    out = s.rerank(b)
                 elif self.headers.get("Authorization") != "Basic " + base64.b64encode(b"os:ospw").decode():
                     out = 401, {}
                 else:
@@ -62,20 +71,25 @@ class Search:
         if k == "terms":
             (f, vals), = v.items()
             return 1.0 if set(d.get(f) or []) & set(vals) else None
+        if k == "multi_match":
+            t = d.get("title", "") + " " + d.get("text", "")
+            return float(sum(w in t for w in v["query"].split())) or None
         if k == "match":
             t = v["text"]
             n = sum(w in d.get("text", "") for w in t["query"].split())
             return n * t.get("boost", 1) if n else None
         if k == "knn":
-            w = v["vector"]
+            (f, w), = v.items()
+            if f not in d:
+                return None
             if "filter" in w and self.match(i, d, w["filter"]) is None:
                 return None
-            return (1 + sum(a * b for a, b in zip(w["vector"], d["vector"]))) / 2
+            return (1 + sum(a * b for a, b in zip(w["vector"], d[f]))) / 2
         if k == "bool":
             if any(self.match(i, d, f) is None for f in v.get("filter", [])):
                 return None
-            got = [x for x in (self.match(i, d, f) for f in v["should"]) if x is not None]
-            return sum(got) if len(got) >= v.get("minimum_should_match", 0) else None
+            got = [self.match(i, d, f) for f in v["must"]]
+            return None if None in got else sum(got)
         raise AssertionError(k)
 
     def handle(self, m, p, raw):
@@ -108,6 +122,9 @@ class Search:
             return 200, {"docs": out}
         ix, _, rest = p.strip("/").partition("/")
         if m == "PUT":
+            for name in ("nori", "icu"):
+                if name in json.dumps(json.loads(raw)["settings"]) and name not in self.plugins:
+                    return 400, {"error": {"reason": f"Unknown {'tokenizer type [nori_tokenizer]' if name == 'nori' else 'char_filter type [icu_normalizer]'}"}}
             self.idx[ix], self.docs[ix] = json.loads(raw), {}
             return 200, {}
         if ix not in self.idx:
@@ -115,10 +132,11 @@ class Search:
         if rest == "_search":
             b, hits = json.loads(raw), []
             for i, d in self.docs[ix].items():
-                sc = self.match(i, d, b["query"]) if self.seen(d) else None
+                sc = self.match(i, d, b["query"])
                 if sc is not None:
-                    d = copy.deepcopy(d)
-                    d.pop("vector", None)
-                    hits.append({"_id": i, "_score": sc, "_source": d})
+                    hits.append((sc, i, d))
+            if "knn" in b["query"]:
+                hits = sorted(hits, key=lambda h: -h[0])[:next(iter(b["query"]["knn"].values()))["k"]]
+            hits = [{"_id": i, "_score": sc, "_source": {a: x for a, x in copy.deepcopy(d).items() if a != "vector"}} for sc, i, d in hits if self.seen(d)]
             return 200, {"hits": {"hits": sorted(hits, key=lambda h: -h["_score"])[:b["size"]]}}
         return 200, {ix: self.idx[ix]}

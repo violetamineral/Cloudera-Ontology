@@ -2,7 +2,7 @@
 
 [한국어](README.md) | **English**
 
-This Cloudera AI app takes you from loading data to automatic or document-based ontology setup, the ontology graph and access control on one screen. The screens are shown in Korean or English, following the browser's language. For a description of the features, see [ontology_manager/README.en.md](ontology_manager/README.en.md).
+This Cloudera AI app takes you from loading data to automatic or document-based ontology setup, access control and the ontology graph on one screen. The screens are shown in Korean or English, following the browser's language. For a description of the features, see [ontology_manager/README.en.md](ontology_manager/README.en.md).
 
 ## How it works, screen by screen
 
@@ -23,7 +23,12 @@ Upload documents to map their content to tables and columns. Excel tables are re
 
 ![Ontology setup screen](docs/images/en-3-setup.jpg)
 
-### 4. Ontology graph
+### 4. Access control
+For each tag, choose allow, deny or mask and who it applies to. Review it with **Preview**, then apply it as a Ranger tag policy.
+
+![Access control screen](docs/images/en-6-access.jpg)
+
+### 5. Ontology graph
 Shows what you applied as relationships between tables. Click a table to show the source file it was loaded from as a dashed box.
 
 ![Ontology graph screen](docs/images/en-4-graph.jpg)
@@ -31,11 +36,6 @@ Shows what you applied as relationships between tables. Click a table to show th
 The details on the same screen list tags and terms by column, relationships, Ranger policies and lineage. Lineage shows what kind of work moved the data, such as a file load or SQL.
 
 ![Table details and lineage screen](docs/images/en-5-detail.jpg)
-
-### 5. Access control
-For each tag, choose allow, deny or mask and who it applies to. Review it with **Preview**, then apply it as a Ranger tag policy.
-
-![Access control screen](docs/images/en-6-access.jpg)
 
 ## Deployment
 

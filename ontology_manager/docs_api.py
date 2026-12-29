@@ -20,8 +20,12 @@ from bulk import Entry
 from governance import GovError
 from i18n import tr, tr_values
 
-SECRET_KEYS = ("docs:password", "docs:token", "docs:embed_token")
+SECRET_KEYS = ("docs:password", "docs:token", "docs:embed_token", "docs:model_token")
 MAX_CAPTIONS = 60
+class ScoreError(GovError):
+    pass
+
+
 A = None                    # app 모듈 (install 이 채운다)
 WRITE = threading.Lock()    # 문서 저장과 권한 변경이 서로 엇갈리지 않게 한 번에 하나만 한다
 DLS: dict = {}              # OpenSearch 주소 → 문서 단위 권한 확인 결과
@@ -29,14 +33,14 @@ DLS: dict = {}              # OpenSearch 주소 → 문서 단위 권한 확인 
 
 def check_settings(cur: dict, before: dict, secrets: dict) -> None:
     d = cur["docs"]
-    for k in ("url", "embed_url"):
+    for k, forget in (("url", ("docs:password", "docs:token")), ("embed_url", ("docs:embed_token",)), ("image_url", ("docs:model_token",)), ("rerank_url", ("docs:model_token",))):
         d[k] = gov.clean_url(d[k])
         if d[k] != before[k]:
             if d[k] and not d[k].startswith("https://") and not V.local(d[k]):
                 raise store.SettingsError(tr("OpenSearch 와 임베딩 주소는 https:// 로 시작해야 합니다."))
-            for s in (("docs:password", "docs:token") if k == "url" else ("docs:embed_token",)):
+            for s in forget:
                 secrets.pop(s, None)        # 입력할 때의 주소로만 보낸다
-    if d["auth"] not in V.AUTH or d["embed_input"] not in V.INPUT:
+    if d["auth"] not in V.AUTH or d["embed_input"] not in V.INPUT or not (d["rerank_top"].isdigit() and 1 <= int(d["rerank_top"]) <= 100):
         raise store.SettingsError(tr("문서 검색 설정 값이 올바르지 않습니다."))
     if (d["url"], d["auth"], d["user"]) != (before["url"], before["auth"], before["user"]):
         DLS.clear()
@@ -48,7 +52,7 @@ def _where(key: str, env: str = "") -> str:
 
 def status() -> dict:
     return {"auths": tr_values(V.AUTH), "inputs": tr_values(V.INPUT), "password": _where("docs:password", "OPENSEARCH_PASSWORD"), "token": _where("docs:token"),
-            "embed_token": _where("docs:embed_token"), "exp": gov.jwt_claims(A.SECRETS.get("docs:token", "")).get("exp")}
+            "embed_token": _where("docs:embed_token", "EMBED_API_KEY"), "model_token": _where("docs:model_token"), "exp": gov.jwt_claims(A.SECRETS.get("docs:token", "")).get("exp")}
 
 
 def admin() -> str:
@@ -88,8 +92,32 @@ def embed(texts: list, query: bool = False) -> list:
     return V.embed(s["docs"], s["llm"], s["gov"]["ca_bundle"], A.SECRETS, texts, query)
 
 
+def embed_image(text: str = "", image: str = "") -> list:
+    s = A.conf()
+    return V.embed_image(s["docs"], s["llm"], s["gov"]["ca_bundle"], A.SECRETS, text, image)
+
+
+def scorer():
+    """리랭커가 설정되어 있으면 점수를 매기는 함수, 아니면 None"""
+    s = A.conf()
+
+    def score(q, texts):
+        try:
+            return V.rerank(s["docs"], s["llm"], s["gov"]["ca_bundle"], A.SECRETS, q, texts)
+        except GovError as e:
+            raise ScoreError(str(e)) from e
+    return score if s["docs"]["rerank_model"] else None
+
+
 def test(what: str) -> str:
     admin()
+    if what in ("image", "rerank") and not A.conf()["docs"][what + "_model"]:
+        raise GovError(tr("모델 ID 가 비어 있어 쓰지 않습니다."))
+    if what == "image":
+        return tr("{0}차원", len(embed_image("연결 확인")))
+    if what == "rerank":
+        a, b = scorer()("펌프 소음 조치", ["펌프에서 소음이 나면 베어링을 확인한다.", "식당은 12시에 연다."])
+        return tr("관련 있는 글 {0}, 관련 없는 글 {1}", round(a, 3), round(b, 3))
     if what == "embed":
         return tr("{0}차원", len(embed(['연결 확인'], True)[0]))
     d = client().call("GET", "/") or {}
@@ -179,13 +207,19 @@ def store_doc(c: V.Search, index: str, e: Entry, opts: dict, step) -> dict:
     for k in range(0, len(parts), 16):
         step(tr("{0}: 임베딩 {1}/{2}", e.name, k, len(parts)))
         vec += embed([p["text"] for p in parts[k:k + 16]])
-    c.ensure(index, len(vec[0]), opts["model"], opts["input"])
+    pic, im = {}, opts["image_model"]
+    if im:
+        for n, i in enumerate(used):
+            step(tr("{0}: 이미지 임베딩 {1}/{2}", e.name, n, len(used)))
+            pic[i] = embed_image(image=X.data_url(doc.images[i]))
+    made = c.ensure(index, len(vec[0]), opts["model"], opts["input"], im, len(next(iter(pic.values()), None) or embed_image("연결 확인")) if im else 0)
     key, now = f"{index}/{did}", int(time.time())
     old = registry().get(key)
     rec = {"index": index, "doc_id": did, "version": ver, "name": e.name, "sha256": sha, "classification": cls, "roles": roles,
            "chunks": len(parts), "images": list(iid.values()), "by": opts["by"], "at": now, "state": "ok"}
     acts = [("index", index + "_images", iid[i], {V.ROLE: roles, "doc_id": did, "doc_name": e.name, "classification": cls, "page": doc.images[i]["page"],
-                                                 "mime": doc.images[i]["mime"], "data": base64.b64encode(doc.images[i]["data"]).decode()}) for i in used]
+                                                 "mime": doc.images[i]["mime"], "data": base64.b64encode(doc.images[i]["data"]).decode(),
+                                                 **({"image_vector": pic[i]} if im else {})}) for i in used]
     for n, (p, v) in enumerate(zip(parts, vec)):
         pics = [{"id": iid[i], "url": link(index, iid[i]), "page": doc.images[i]["page"], "caption": doc.images[i]["caption"]} for i in p["images"]]
         alt = re.sub(r"[\[\]\n]", " ", e.name) + (tr(" {0}쪽", p['page']) if p["page"] else "")
@@ -193,7 +227,7 @@ def store_doc(c: V.Search, index: str, e: Entry, opts: dict, step) -> dict:
         text = "\n".join([p["text"], *(f"![{alt}]({x['url']})" for x in pics)])
         acts.append(("index", index, f"{did}-{ver}-{n}", {
             V.ROLE: roles, "doc_id": did, "doc_name": e.name, "doc_type": e.name.rsplit(".", 1)[-1].lower(), "classification": cls, "version": ver,
-            "sha256": sha, "chunk_no": n, "page": p["page"], "text": text, "images": pics, "loaded_at": now, "vector": v}))
+            "sha256": sha, "chunk_no": n, "page": p["page"], "title": e.name.rsplit(".", 1)[0], "text": text, "images": pics, "image_ids": [x["id"] for x in pics], "loaded_at": now, "vector": v}))
     step(tr("{0}: 저장하는 중 (조각 {1}개, 이미지 {2}개)", e.name, len(parts), len(used)))
     try:
         bad = c.bulk(acts)
@@ -210,6 +244,8 @@ def store_doc(c: V.Search, index: str, e: Entry, opts: dict, step) -> dict:
         raise
     put_record(key, rec)
     note = list(doc.notes)
+    if made and "nori" not in made:
+        note.append(tr("OpenSearch 에 nori 플러그인이 없어 한국어를 두 글자씩 나눠 색인했습니다."))
     if old and c.bulk([("delete", x, i, None) for x, i in V.ids_of(old)]):
         put_record(f"{key}!{old['version']}", {**old, "state": "bad"})
         note.append(tr("예전 내용을 모두 지우지 못했습니다. 문서 권한 화면에서 '확인 필요' 문서를 지우세요."))
@@ -275,7 +311,7 @@ def install(mod) -> None:
         chosen = [s["files"][i] for i in d.get("files") or [] if i in s["files"]]
         if not chosen:
             raise GovError(tr("넣을 문서를 고르세요."))
-        opts = {"cls": cls, "roles": roles, "size": size, "over": over, "caption": bool(d.get("caption")), "by": u, "model": cfg["embed_model"], "input": cfg["embed_input"]}
+        opts = {"cls": cls, "roles": roles, "size": size, "over": over, "caption": bool(d.get("caption")), "by": u, "model": cfg["embed_model"], "input": cfg["embed_input"], "image_model": cfg["image_model"]}
         c = client()
 
         def go(step):
@@ -391,7 +427,14 @@ def install(mod) -> None:
         if not q:
             raise GovError(tr("검색할 내용을 입력하세요."))
         roles = V.role_names(d["roles"]) if d.get("roles") else None
-        return jsonify(hits=client().search(index, q, embed([q], True)[0], 8, roles))
+        cfg, c, vec, note = A.conf()["docs"], client(), embed([q], True)[0], ""
+        want = cfg["image_model"] and (d.get("images") or V.IMAGE_WORDS.search(q))
+        pic = embed_image(q) if want and c.meta(index).get("image_model") == cfg["image_model"] else None
+        try:
+            hits = c.search(index, q, vec, 8, roles, pic, scorer(), int(cfg["rerank_top"]))
+        except ScoreError as e:             # 리랭커가 멈춰도 검색은 되게 한다
+            hits, note = c.search(index, q, vec, 8, roles, pic), tr("리랭커를 쓰지 못해 순위 결합 결과를 보여 줍니다: {0}", e)
+        return jsonify(hits=hits, note=note)
 
     @app.get("/doc-image/<index>/<iid>")
     def doc_image(index, iid):

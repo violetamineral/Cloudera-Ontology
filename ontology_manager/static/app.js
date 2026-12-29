@@ -59,8 +59,8 @@ const MENUS = {
   load: [T('데이터 적재'), { bulk: [T('일괄 적재'), pageBulk], single: [T('단건 적재'), pageSingle], docs: [T('문서 적재'), pageDocs] }],
   auto: [T('온톨로지 자동 생성'), { gen: [T('테이블로 자동 생성'), pageAuto], now: [T('적용 현황'), pageStatus] }],
   onto: [T('온톨로지 구성'), { map: [T('업무지시서 매핑'), pageMap], now: [T('적용 현황'), pageStatus] }],
-  graph: [T('온톨로지 그래프'), { view: [T('그래프'), pageGraph], rel: [T('관계 연결'), pageRelations] }],
   perm: [T('권한 설정'), { make: [T('정책 만들기'), pagePolicy], list: [T('정책 현황'), pagePolicies], docs: [T('문서 권한'), pageDocAccess] }],
+  graph: [T('온톨로지 그래프'), { view: [T('그래프'), pageGraph], rel: [T('관계 연결'), pageRelations] }],
   admin: [T('관리'), { base: [T('기본 설정'), settingsPage('base')], adv: [T('고급 설정'), pageAdvanced] }] };
 const ADVANCED = { impala: ['Impala', settingsPage('impala')], store: [T('스토리지'), settingsPage('store')], docs: [T('문서 검색'), settingsPage('docs')], gov: [T('온톨로지'), settingsPage('gov')], llm: ['LLM', settingsPage('llm')], work: [T('작업'), pageWorks] };
 const PAGES = {};                             // 탭을 오가도 입력이 남도록 화면을 보관한다
@@ -321,7 +321,7 @@ function pageMap(box, auto) {                // auto: 업무지시서 없이 테
         const r = await runJob(api(`works/${w.id}/apply`, { classifications: p.classifications, tags: p.tags, terms: p.terms, relations: rels, policies: pols, source: auto ? 'auto' : 'plan', propagate: prop.input.checked }), out); await reload(); Object.assign(w, S.work);
         const bad = r.results.filter(x => x.status === '실패').length;
         put(out, card(T('적용 결과'), [msg(bad ? 'bad' : 'ok', bad ? T`${r.results.length}건 중 ${bad}건이 실패했습니다. 실패한 항목을 고친 뒤 다시 적용하면 이미 끝난 항목은 건너뜁니다.` : T`${r.results.length}건을 모두 처리했습니다.`), table([T('상태'), T('종류'), T('대상'), T('내용')], r.results.map(x => [badge(x.status), T(x.kind), h('td', { class: 'code' }, x.target), x.message]))]),
-          h('div', { class: 'next' }, btn(T('권한 설정으로 이동'), () => go('perm', 'make'), { disabled: !S.work.applied.length }), btn(T('다음: 온톨로지 그래프'), () => go('graph', 'view'), { cls: 'pri' })));
+          h('div', { class: 'next' }, btn(T('그래프로 보기'), () => go('graph', 'view')), btn(T('다음: 권한 설정'), () => go('perm', 'make'), { cls: 'pri', disabled: !S.work.applied.length })));
       }, { cls: 'pri', box: out })));
   }
 }
@@ -368,7 +368,7 @@ async function pagePolicy(box) {
       const r = await api('ranger/plan', { rules }), act = { create: T('새 정책'), append: T('기존 정책에 추가'), none: T('변경 없음') };
       put(prev, card(T('2. 적용할 정책'), [r.plans.some(p => p.action === 'append') ? msg('warn', T('이미 있는 정책에 항목을 더합니다. 기존 항목은 그대로 둡니다.')) : null, table([T('처리'), T('정책'), T('태그'), T('종류'), T('적용 후 내용')], r.plans.map(p => [badge(act[p.action]), p.name, h('td', { class: 'code' }, p.tag), p.type, h('td', {}, lines(p))])),
         h('div', { class: 'next' }, btn(T('Ranger 에 적용'), async () => { const q = await api('ranger/apply', { rules, sig: r.sig, work: w.id }); await reload(); const bad = q.results.filter(x => x.status === '실패').length;
-          put(prev, card(T('적용 결과'), [msg(bad ? 'bad' : 'ok', bad ? T`${bad}건이 실패했습니다.` : T('정책을 적용했습니다. 실제 반영까지 1분쯤 걸릴 수 있습니다.')), table([T('상태'), T('정책'), T('태그'), T('내용')], q.results.map(x => [badge(x.status), x.name, h('td', { class: 'code' }, x.tag), x.message || lines(x)])), h('div', { class: 'next' }, btn(T('그래프로 보기'), () => go('graph', 'view')))])); }, { cls: 'pri', box: prev, disabled: r.plans.every(p => p.action === 'none') }))]));
+          put(prev, card(T('적용 결과'), [msg(bad ? 'bad' : 'ok', bad ? T`${bad}건이 실패했습니다.` : T('정책을 적용했습니다. 실제 반영까지 1분쯤 걸릴 수 있습니다.')), table([T('상태'), T('정책'), T('태그'), T('내용')], q.results.map(x => [badge(x.status), x.name, h('td', { class: 'code' }, x.tag), x.message || lines(x)])), h('div', { class: 'next' }, btn(T('다음: 온톨로지 그래프'), () => go('graph', 'view'), { cls: 'pri' }))])); }, { cls: 'pri', box: prev, disabled: r.plans.every(p => p.action === 'none') }))]));
     }, { cls: 'pri', box: prev })), prev);
 }
 async function pagePolicies(box) {

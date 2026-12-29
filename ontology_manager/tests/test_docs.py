@@ -206,3 +206,109 @@ def test_chunks_lose_no_text_and_respect_size():
     cs = X.chunks(d, 300, 0)
     squash = lambda s: "".join(s.split())  # noqa: E731
     assert squash("".join(c["text"] for c in cs)) == squash(src) and max(len(c["text"]) for c in cs) <= 300
+
+
+def url_of(raw):
+    return X.data_url(X.Doc("a").images.setdefault("i", dict(zip(("data", "mime"), X.shrink(raw)[:2]))))
+
+
+def with_models(docs, **kw):
+    docs("settings", {"docs": {"image_model": "vl", "rerank_model": "rr", **kw}})
+
+
+def test_rrf_uses_ranks_only():
+    import vectors as V
+    got = V.rrf([("keyword", ["A", "C", "B"]), ("vector", ["D", "B", "A"])])
+    assert {k: round(s, 4) for k, (s, _) in got.items()} == {"A": .0323, "B": .032, "C": .0161, "D": .0164} and got["A"][1] == {"keyword": 1, "vector": 3}
+
+
+def test_image_vector_finds_what_text_does_not_say(docs):
+    with_models(docs, rerank_model="")
+    leak, belt = picture("#111"), picture("#0a0")
+    docs.os.pictures = {url_of(leak): "바닥에 기름이 샌 유압 프레스", url_of(belt): "상자가 놓인 벨트"}
+    docs.put({"press.docx": docx(["설비 하나", leak]), "belt.docx": docx(["설비 둘", belt])})
+    q = {"index": "docs_t", "q": "기름이 샌 유압 프레스 사진"}
+    h = docs("docs/search", q)["hits"][0]
+    assert h["doc_name"] == "press.docx" and h["ranks"]["image"] == 1 and h["images"]
+    n = len(docs.os.inputs)
+    docs("docs/search", {**q, "q": "설비"})                  # 이미지를 찾는 질문이 아니면 이미지 모델을 부르지 않는다
+    assert len(docs.os.inputs) == n + 1
+    docs.os.roles = []
+    assert docs("docs/search", q)["hits"] == []
+    assert all("image_vector" in d for d in docs.os.docs["docs_t_images"].values())
+
+
+def test_image_result_is_not_buried_by_text_or_reranker(docs):
+    import vectors as V
+    assert V.weave(["p", "q"], ["a", "p", "b"]) == ["p", "a", "q", "b"] and V.weave([], ["a", "b"]) == ["a", "b"]
+    with_models(docs)
+    pic = picture("#123")
+    docs.os.pictures = {url_of(pic): "빨간 삼각콘"}
+    docs.put({"cart.docx": docx(["운반차", pic]), **{f"t{i}.txt": f"삼각콘 사진 관리 {i}".encode() for i in range(12)}})
+    docs.os.rerank = lambda b: (200, {"results": [{"index": i, "relevance_score": 0.0 if t.startswith("cart") else 1.0} for i, t in enumerate(b["documents"])]})
+    assert docs("docs/search", {"index": "docs_t", "q": "빨간 삼각콘 사진"})["hits"][0]["doc_name"] == "cart.docx"
+
+
+def test_vector_candidates_survive_dls(docs):
+    """벡터 후보를 뽑은 뒤 권한이 걸리므로, 못 보는 문서가 앞을 채워도 볼 수 있는 문서가 남아야 한다."""
+    docs.put({f"s{i}.txt": "펌프 소음 조치".encode() for i in range(120)})
+    docs.put({"p.txt": "펌프의 소음에 대한 조치".encode()}, cls="공개")
+    docs.os.roles = ["doc_public"]
+    h = docs("docs/search", {"index": "docs_t", "q": "펌프 소음 조치"})["hits"]
+    assert [x["doc_name"] for x in h] == ["p.txt"] and "vector" in h[0]["ranks"]
+
+
+def test_reranker_orders_and_failure_falls_back(docs):
+    with_models(docs, image_model="", rerank_top="5")
+    docs.put({"a.txt": "점검 점검 점검".encode(), "b.txt": "점검".encode()})
+    docs.os.rerank = lambda b: (200, {"results": [{"index": i, "relevance_score": float(t.startswith("b"))} for i, t in enumerate(b["documents"])]})
+    r = docs("docs/search", {"index": "docs_t", "q": "점검"})
+    assert [h["doc_name"] for h in r["hits"]] == ["b.txt", "a.txt"] and r["hits"][0]["reranked"] and not r["note"]
+    docs.os.rerank = lambda b: (500, {})
+    r = docs("docs/search", {"index": "docs_t", "q": "점검"})
+    assert len(r["hits"]) == 2 and "리랭커" in r["note"]
+    docs("settings", {"docs": {"rerank_top": "0"}}, 400)
+
+
+def test_index_structure_and_plugin_fallback(docs):
+    with_models(docs)
+    docs.put({"설비_RJ-104.txt": "본문".encode()})
+    ix = docs.os.idx["docs_t"]
+    assert ix["mappings"]["_meta"]["om"]["analyzer"] == "nori+icu" and ix["mappings"]["properties"]["text"]["fields"]["ident"]
+    assert docs.os.idx["docs_t_images"]["mappings"]["properties"]["image_vector"]["dimension"] == 64
+    assert next(iter(docs.os.docs["docs_t"].values()))["title"] == "설비_RJ-104"
+    docs.os.plugins = ("nori",)
+    docs.put({"a.txt": b"x"}, index="docs_n")
+    docs.os.plugins = ()
+    assert "nori" in docs.put({"a.txt": b"x"}, index="docs_c")["results"][0]["notes"][0]
+    assert [docs.os.idx[i]["mappings"]["_meta"]["om"]["analyzer"] for i in ("docs_n", "docs_c")] == ["nori", "cjk"]
+
+
+def test_code_pattern_keeps_identifiers_whole():
+    import re
+    import vectors as V
+    p = V.analysis("cjk")["tokenizer"]["om_ident"]["pattern"]
+    assert re.findall(p, "RJ-104를 CS1120 으로 바꾸고 EQ-003_유압, HB-7 abc x-y") == ["RJ-104", "CS1120", "EQ-003", "HB-7"]
+
+
+def test_old_index_and_other_image_model_need_new_index(docs):
+    docs.put({"a.txt": b"x"})
+    with_models(docs)
+    assert "이미지 모델" in docs.put({"b.txt": b"x"})["results"][0]["error"]
+    docs("docs/search", {"index": "docs_t", "q": "x 사진"})     # 이미지 벡터가 없는 인덱스도 검색은 된다
+    docs.os.idx["docs_t"]["mappings"]["_meta"]["om"]["v"] = 1
+    assert "예전 구조" in docs.put({"b.txt": b"x"})["results"][0]["error"]
+
+
+def test_other_model_server_gets_only_its_own_token(docs):
+    with_models(docs, rerank_url="https://other.example/v1")
+    import vectors as V
+    s = docs.A.conf()
+    ask = lambda base: V.model_token(s["docs"], {"auth": "token", "base_url": "https://llm.example/v1"}, "", docs.A.SECRETS, base)  # noqa: E731
+    assert ask(s["docs"]["embed_url"]) == ("t", False)
+    with pytest.raises(V.GovError):
+        ask("https://other.example/v1")
+    docs("secret", {"key": "docs:model_token", "value": "m"})
+    assert ask("https://other.example/v1") == ("m", False)
+    docs("settings", {"docs": {"rerank_url": "https://third.example/v1"}})
+    assert "docs:model_token" not in docs.A.SECRETS

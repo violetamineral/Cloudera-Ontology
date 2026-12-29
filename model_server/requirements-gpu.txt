@@ -1,0 +1,8 @@
+torch>=2.6
+torchvision
+transformers>=4.51
+sentencepiece
+protobuf
+Pillow>=10
+flask>=3.0,<4
+waitress>=3.0

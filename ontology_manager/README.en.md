@@ -2,7 +2,7 @@
 
 [한국어](README.md) | **English**
 
-A CAI Application that takes you from loading data to automatic or document-based ontology setup, the ontology graph and access control on one screen (Flask + HTML/CSS/JS).
+A CAI Application that takes you from loading data to automatic or document-based ontology setup, access control and the ontology graph on one screen (Flask + HTML/CSS/JS).
 
 For a walkthrough with screenshots, see the [main README](../README.en.md).
 
@@ -11,8 +11,8 @@ For a walkthrough with screenshots, see the [main README](../README.en.md).
 | Data load | Uploads data and DDL to an HDFS/Ozone folder and creates Impala Iceberg v2 tables (bulk / single) |
 | Auto ontology | Suggests classifications, tags, terms, relationships and permissions from the table structure alone (and a few rows of data if you choose), with no documents. You review and apply them the same way as in Ontology setup |
 | Ontology setup | Maps requirements and definition documents (docx, xlsx, md, txt) to tables and columns, suggests Atlas classifications (tags), terms and table relationships, and applies only what you confirm |
-| Ontology graph | Shows tables read from Atlas, connected by relationships and lineage. Click a table to see its columns, tags, terms, Ranger policies and lineage. You can register and remove relationships |
 | Access control | Creates Ranger tag policies (allow reading / deny / mask) from the applied tags |
+| Ontology graph | Shows tables read from Atlas, connected by relationships and lineage. Click a table to see its columns, tags, terms, Ranger policies and lineage. You can register and remove relationships |
 | Admin | Basic settings: connection status, default connection and DB, LLM token. Advanced settings: Impala, storage (HDFS and Ozone), document search, ontology (Atlas and Ranger), LLM, tasks |
 
 ## Display language
@@ -70,7 +70,11 @@ Extracts text and images from PDF, Word, PowerPoint, Hangul (HWPX), TXT and MD f
 
 - Preparation: connect OpenSearch and the embedding endpoint in Admin > Advanced settings > Document search, then set the roles for each level in Access control > Document access.
 - Access: roles are saved in the `ranger_role` field used by document-level access control in 7.3.2 (Technical Preview). A document with no role is visible to everyone, so it is not saved. The Ranger plugin in OpenSearch does the actual blocking; use 'Check access control' to see whether it is on.
+- Search: keyword (BM25), text vector and image vector searches run separately and are merged by rank (RRF). If a reranker is set, the top candidates are sorted again. Image vectors are used only when the question mentions a photo, picture or drawing; image and text results then alternate.
+- Indexing: uses the nori and ICU plugins when available, otherwise two-character pieces. Codes such as `RJ-104` are indexed whole in `text.ident`.
+- Models: without a GPU, run `model_server/` as a CAI application to serve all three models ([guide](../model_server/README.md)).
+- Indexes made by earlier versions can still be searched but not added to. Load the documents again under a new index name.
 - Indexes: `docs_name` holds the text chunks and `docs_name_images` holds the images. The same roles are saved in both.
 - Image links: the `text` of a chunk ends with `![document](/doc-image/index/imageID)`, and the `images` field contains `{id, url, page, caption}`. These are relative addresses, so a chatbot should provide the same path and return the image by calling `_search` (ids) with the permissions of the person asking. Do not use `GET /index/_doc/ID`, because document-level access control does not apply to it.
 - Source files are not saved. The names, roles and id lists of loaded documents are in `documents.json` in the app data folder. They are needed to change roles and delete documents, so do not delete this file.
-- Environment variables (optional): OPENSEARCH_URL, OPENSEARCH_AUTH (kerberos/basic/knox), OPENSEARCH_USER, OPENSEARCH_PASSWORD, EMBED_BASE_URL, EMBED_MODEL, EMBED_INPUT (none/e5/nvidia)
+- Environment variables (optional): OPENSEARCH_URL, OPENSEARCH_AUTH (kerberos/basic/knox), OPENSEARCH_USER, OPENSEARCH_PASSWORD, EMBED_BASE_URL, EMBED_MODEL, EMBED_INPUT (none/e5/nvidia), EMBED_API_KEY, IMAGE_EMBED_MODEL, IMAGE_EMBED_BASE_URL, RERANK_MODEL, RERANK_BASE_URL, RERANK_TOP (30)

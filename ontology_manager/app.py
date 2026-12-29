@@ -928,7 +928,7 @@ def secret_set():
     key, value = str(d.get("key") or ""), str(d.get("value") or "").strip()
     if not (key.startswith("impala:") or key in ("llm:token", "llm:cdp_id", "llm:cdp_key", *docs_api.SECRET_KEYS)):
         abort(400, tr("알 수 없는 항목입니다."))
-    if key in ("llm:token", "docs:token", "docs:embed_token"):
+    if key in ("llm:token", "docs:token", "docs:embed_token", "docs:model_token"):
         value = re.sub(r"\s+|^Bearer\s+", "", value, flags=re.I)
         if value and gov.jwt_claims(value).get("exp", time.time() + 1) < time.time():
             raise ontology.OntologyError(tr("이미 만료된 토큰입니다. 새로 발급받은 토큰을 넣으세요."))
@@ -960,7 +960,7 @@ def test():
     elif what == "llm":
         s = conf()
         ontology.ask_llm(s["llm"], s["gov"]["ca_bundle"], [{"role": "user", "content": "OK 라고만 답하세요."}], 200, SECRETS)
-    elif what in ("docs", "embed"):
+    elif what in ("docs", "embed", "image", "rerank"):
         return jsonify(message=docs_api.test(what))
     else:
         abort(400, tr("알 수 없는 테스트입니다."))
