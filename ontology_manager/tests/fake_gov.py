@@ -197,7 +197,9 @@ class Gov:
         if p == "/ranger/service/xusers/groups":
             return 200, {"vXGroups": [{"name": "sales"}]}
         if p == "/ranger/service/xusers/users":
-            return 200, {"vXUsers": [{"name": "me"}, {"name": "kim"}]}
+            return 200, {"vXUsers": [{"name": "me", "groupNameList": ["field"]}, {"name": "kim"}]}
+        if p == "/ranger/service/public/v2/api/roles/user/me":
+            return 200, ["steward"]
         if p == "/ranger/service/public/v2/api/policy":
             if any(x["resources"] == b["resources"] and x["policyType"] == b["policyType"] for x in self.policies):
                 return 400, {"msgDesc": "Another policy already exists for matching resource"}

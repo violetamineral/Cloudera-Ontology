@@ -380,6 +380,20 @@ class Ranger(Rest):
                 self.missing.append(kind)
         return out
 
+    def me(self, u: str) -> dict:
+        """이 사용자에게 걸리는 이름들. 그룹이나 역할을 읽지 못하면 아는 것만 돌려준다."""
+        out = {"users": [u], "groups": ["public"], "roles": []}
+        try:
+            got = (self.call("GET", "/xusers/users", params={"name": u, "pageSize": 100}) or {}).get("vXUsers") or []
+            out["groups"] += next((x.get("groupNameList") or [] for x in got if x.get("name") == u), [])
+        except GovError:
+            pass
+        try:
+            out["roles"] += [str(x) for x in self.call("GET", f"/public/v2/api/roles/user/{quote(u)}") or []]
+        except GovError:
+            pass
+        return out
+
 
 def policy_item(rule: dict) -> dict:
     item = {"accesses": [{"type": "hive:select", "isAllowed": True}], "conditions": [], "delegateAdmin": False,
@@ -431,6 +445,51 @@ def check_rule(rule: dict) -> None:
         rule["expr"] = check_expr(rule.get("expr"))
 
 
+WHO = ("roles", "groups", "users")
+
+
+def _reads(item: dict) -> bool:
+    """테이블 조회(hive:select)에 걸리는 항목인가."""
+    return any(str(a.get("type")) in ("hive:select", "hive:all") and a.get("isAllowed", True) for a in item.get("accesses") or [])
+
+
+def _hit(items, who: dict) -> bool:
+    return any(_reads(i) and any(set(i.get(k) or []) & set(who.get(k) or []) for k in WHO) for i in items or [])
+
+
+def _exempt(p: dict, kind: str, name: str) -> bool:
+    return any(_reads(i) and not i.get("conditions") and name in (i.get(kind) or []) for i in p.get("denyExceptions") or [])
+
+
+def open_exceptions(p: dict, rule: dict) -> bool:
+    """모두(public)를 차단하는 정책이면 허용한 대상을 차단 예외에도 넣는다. Ranger 는 차단이 허용보다 우선하기 때문이다."""
+    if not _hit(p.get("denyPolicyItems"), {"groups": ["public"]}):
+        return False
+    lack = {k: [n for n in rule.get(k) or [] if not _exempt(p, k, n) and (k, n) != ("groups", "public")] for k in WHO}
+    if not any(lack.values()):
+        return False
+    p["denyExceptions"] = [*(p.get("denyExceptions") or []), policy_item({**rule, **lack})]
+    return True
+
+
+def plan_notes(p: dict, old: dict | None, rules: list, me: dict) -> list:
+    """적용하기 전에 알려 줄 것: 함께 바뀌는 차단 예외, 효과가 없는 허용, 본인이 막히는 차단."""
+    if p.get("policyType") == 1:
+        return []
+    tag = p["resources"]["tag"]["values"][0]
+    mine, out = [r for r in rules if r.get("tag") == tag], []
+    names = [(k, n) for r in mine if r["kind"] == "allow" for k in WHO for n in r.get(k) or []]
+    added = [n for k, n in dict.fromkeys(names) if _exempt(p, k, n) and not _exempt(old or {}, k, n)]
+    if added:
+        out.append({"level": "warn", "text": tr("모든 사용자를 차단하는 정책이라, 허용한 대상을 차단 예외에도 넣습니다: {0}", ", ".join(added))})
+    shut = [n for k, n in dict.fromkeys(names) if not _exempt(p, k, n) and _hit(p.get("denyPolicyItems"), {k: [n]})]
+    if shut:
+        out.append({"level": "bad", "text": tr("차단 항목에도 있는 대상입니다: {0}. 차단이 허용보다 우선하므로, 이 허용은 효과가 없습니다.", ", ".join(shut))})
+    if any(r["kind"] == "deny" for r in mine) and _hit(p.get("denyPolicyItems"), me) and not _hit([i for i in p.get("denyExceptions") or [] if not i.get("conditions")], me):
+        out.append({"level": "bad", "self": True, "text": tr("적용하면 본인({0})도 {1} 태그가 붙은 데이터를 조회하지 못합니다.", me["users"][0], tag)})
+    return out
+
+
 def plan_policies(rules: list, existing: list, service: str) -> list:
     """규칙 → [(create|append|none, 정책 JSON)]. Ranger 는 같은 태그·종류의 정책을 두 개 둘 수 없어 있으면 항목만 더한다."""
     out: dict = {}
@@ -459,6 +518,10 @@ def plan_policies(rules: list, existing: list, service: str) -> list:
             at = next((n for n, i in enumerate(items) if (i.get("dataMaskInfo") or {}).get("dataMaskType") != "hive:MASK_NONE"), at)
         items.insert(at, item)
         if entry[0] == "none":
+            entry[0] = "append"
+    for r in rules:                         # 차단 규칙까지 모두 넣은 뒤에 본다
+        entry = out[(r["tag"], 1 if r["kind"] == "mask" else 0)]
+        if r["kind"] == "allow" and open_exceptions(entry[1], r) and entry[0] == "none":
             entry[0] = "append"
     return [tuple(v) for v in out.values()]
 
@@ -491,12 +554,14 @@ def describe(p: dict) -> dict:
 def brief(p: dict) -> dict:
     """정책을 화면 표의 한 줄로."""
     lines = []
-    for kind, key in ITEM_KEY.items():
+    for kind, key in (("allow", "policyItems"), (tr("허용 예외"), "allowExceptions"), ("deny", "denyPolicyItems"), (tr("차단 예외"), "denyExceptions"), ("mask", "dataMaskPolicyItems")):
         for i in p.get(key) or []:
             who = [f"{label} {n}" for k, label in (("roles", tr("역할")), ("groups", tr("그룹")), ("users", tr("사용자"))) for n in i.get(k) or []]
-            how = tr(KINDS[kind])
+            how = tr(KINDS[kind]) if kind in KINDS else kind
             if kind == "mask":
                 how += f" ({mask_text(i)})"
+            elif not _reads(i):
+                how += " " + tr("(테이블 조회 제외)")
             lines.append(f"{how}: {', '.join(who) or tr('없음')}")
     return {"id": p.get("id"), "name": p.get("name"), "tag": ", ".join(p["resources"]["tag"].get("values") or []),
             "type": tr("마스킹") if p.get("policyType") == 1 else tr("접근"), "enabled": p.get("isEnabled", True), "items": lines}

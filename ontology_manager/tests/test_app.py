@@ -212,6 +212,54 @@ def test_policy_guard():
         governance.plan_policies([{"tag": "A", "kind": "allow"}], [], "cm_tag")
 
 
+def pii_policy(**kw):
+    """모두를 차단하고 예외만 열어 둔 태그 정책 (클러스터에 흔히 있는 모양)."""
+    acc = [{"type": t, "isAllowed": True} for t in ("hive:select", "hdfs:read")]
+    item = lambda **w: {"accesses": acc, "conditions": [], "users": [], "groups": [], "roles": [], **w}  # noqa: E731
+    return {"id": 1, "name": "access: PII", "service": "cm_tag", "policyType": 0, "isEnabled": True, "resources": {"tag": {"values": ["PII"]}},
+            "policyItems": [item(groups=["hr"])], "denyPolicyItems": [item(groups=["public"])], "denyExceptions": [item(groups=["hr"])], **kw}
+
+
+def test_allow_opens_deny_exceptions(web):
+    web("login", {"token": fake_gov.jwt("me")})
+    web.gov.policies.append(pii_policy())
+    rules = [{"tag": "PII", "kind": "allow", "users": ["me"], "groups": ["hr"]}]
+    v = web("ranger/plan", {"rules": rules})
+    p = v["plans"][0]
+    assert p["action"] == "append" and "차단 예외: 사용자 me" in p["items"] and [n["level"] for n in p["notes"]] == ["warn"] and p["notes"][0]["text"].endswith(": me")
+    web("ranger/apply", {"rules": rules, "sig": v["sig"]})
+    got = web.gov.policies[0]
+    assert got["denyExceptions"][0] == pii_policy()["denyExceptions"][0]                    # 있던 예외는 그대로
+    assert [(i["users"], i["groups"], [a["type"] for a in i["accesses"]]) for i in got["denyExceptions"][1:]] == [(["me"], [], ["hive:select"])]
+    assert web("ranger/plan", {"rules": rules})["plans"][0]["action"] == "none"            # 여러 번 적용해도 쌓이지 않는다
+    # 허용에는 있는데 예외가 빠진 정책도 고친다
+    web.gov.policies[0] = {**got, "denyExceptions": pii_policy()["denyExceptions"]}
+    assert web("ranger/plan", {"rules": rules})["plans"][0]["action"] == "append"
+
+
+def test_allow_without_effect_and_self_block(web):
+    web("login", {"token": fake_gov.jwt("me")})
+    plan = lambda *r: web("ranger/plan", {"rules": list(r)})["plans"][0]  # noqa: E731
+    deny = lambda **w: {"tag": "PII", "kind": "deny", **w}  # noqa: E731
+    # 모두를 허용하면 차단이 통째로 풀리므로 예외에 넣지 않고 알리기만 한다
+    web.gov.policies.append(pii_policy())
+    p = plan({"tag": "PII", "kind": "allow", "groups": ["public"]})
+    assert [n["level"] for n in p["notes"]] == ["bad"] and not any("차단 예외" in x and "public" in x for x in p["items"])
+    # 이름을 짚어 막은 사람은 예외로 돌리지 않는다
+    web.gov.policies[:] = [pii_policy(denyPolicyItems=[{**pii_policy()["denyPolicyItems"][0], "groups": [], "users": ["kim"]}])]
+    p = plan({"tag": "PII", "kind": "allow", "users": ["kim"]})
+    assert "kim" in p["notes"][0]["text"] and not any(x == "차단 예외: 사용자 kim" for x in p["items"])
+    # 본인, 본인의 그룹이나 역할, public 을 막으면 알린다. 예외에 있으면 알리지 않는다
+    web.gov.policies.clear()
+    for w in ({"users": ["me"]}, {"groups": ["field"]}, {"roles": ["steward"]}, {"groups": ["public"]}):
+        assert [n.get("self") for n in plan(deny(**w))["notes"]] == [True], w
+    assert plan(deny(users=["kim"]))["notes"] == []
+    assert plan(deny(groups=["public"]), {"tag": "PII", "kind": "allow", "users": ["me"]})["notes"][0]["level"] == "warn"
+    # 테이블 조회와 상관없는 항목은 그렇게 적는다
+    web.gov.policies.append(pii_policy(denyPolicyItems=[{"accesses": [{"type": "hdfs:read", "isAllowed": True}], "groups": ["public"]}]))
+    assert "조회 차단 (테이블 조회 제외): 그룹 public" in web("ranger")["policies"][0]["items"]
+
+
 def test_llm_auth(web, monkeypatch):
     import base64
 

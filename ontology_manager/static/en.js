@@ -737,5 +737,6 @@ const EN = {
  "그 밖에 읽을 수 있는 대상": "Others who can read",
  "없음 (나머지는 모두 거부)": "None (all others denied)",
  "다른 정책이 이 폴더를 열어 두어 역할이 없는 사람도 원본을 읽을 수 있습니다. 위의 \"역할이 없는 사람은 모두 막기\" 를 켜고 권한을 맞추세요.": "Another policy opens this folder, so people without the roles can read the source files. Turn on \"Block everyone without the roles\" above and match access.",
- "역할이 없는 사람은 모두 막기 (다른 Ranger 정책이 열어 둔 접근도 거부)": "Block everyone without the roles (also denies access granted by other Ranger policies)"
+ "역할이 없는 사람은 모두 막기 (다른 Ranger 정책이 열어 둔 접근도 거부)": "Block everyone without the roles (also denies access granted by other Ranger policies)",
+ "본인도 조회하지 못하게 되는 것을 확인했습니다.": "I understand that I will lose access too."
 };

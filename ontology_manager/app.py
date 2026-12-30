@@ -699,15 +699,18 @@ def ranger_view():
 
 
 def policy_plan(r: Ranger, rules) -> tuple:
-    plans = gov.plan_policies([x for x in rules or [] if isinstance(x, dict)], r.policies(), r.service)
+    r.now = r.policies()
+    plans = gov.plan_policies([x for x in rules or [] if isinstance(x, dict)], r.now, r.service)
     return plans, hashlib.sha256(json.dumps(plans, sort_keys=True).encode()).hexdigest()
 
 
 @app.post("/api/ranger/plan")
 def ranger_plan():
-    r = ranger(user())
-    plans, sig = policy_plan(r, body().get("rules"))
-    return jsonify(sig=sig, plans=[{"action": a, **gov.brief(p)} for a, p in plans])
+    u, rules = user(), [x for x in body().get("rules") or [] if isinstance(x, dict)]
+    r = ranger(u)
+    plans, sig = policy_plan(r, rules)
+    me, old = r.me(u), {p.get("id"): p for p in r.now}
+    return jsonify(sig=sig, plans=[{"action": a, **gov.brief(p), "notes": gov.plan_notes(p, old.get(p.get("id")), rules, me)} for a, p in plans])
 
 
 SAMPLES = {"date": "2026-12-29", "timestamp": "2026-12-29 10:20:30", "boolean": "true"}

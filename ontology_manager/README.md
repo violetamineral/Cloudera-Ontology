@@ -52,6 +52,7 @@
 - **Atlas 와 Ranger**: 위의 인증 방식을 따릅니다. 토큰과 비밀번호는 파일에 저장하지 않습니다.
 - 마스킹은 Cloudera 가 지원하는 8가지(Redact, 앞/뒤 4자리, Hash, Nullify, 연도만, Unmasked, Custom)를 모두 쓸 수 있습니다. Custom 은 `{col}` 이 들어간 SQL 식이며, 관리자는 적용하기 전에 예시 값으로 시험할 수 있습니다. Unmasked 는 정책 맨 위에 넣습니다. Redact 와 앞/뒤 4자리는 Impala 에서 한글을 가리지 않으므로(4.5 에서 확인), 한글 값에는 Hash, Nullify, Custom 을 쓰세요.
 - Ranger 정책을 만들려면 그 사용자에게 태그 서비스(`cm_tag`)의 정책 관리 권한이 있어야 합니다.
+- Ranger 는 차단이 허용보다 우선합니다. 모든 사용자(`public`)를 차단하는 기존 정책에 허용을 더하면, 앱이 그 대상을 차단 예외(Exclude from Deny Conditions)에도 넣습니다. 차단에 본인이나 본인의 그룹, 역할이 걸리면 적용하기 전에 알리고 확인을 받습니다.
 
 ## 환경변수 (선택)
 
