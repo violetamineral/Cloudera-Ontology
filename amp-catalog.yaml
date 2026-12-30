@@ -12,6 +12,18 @@ entries:
       - Impala
     git_url: https://github.com/violetamineral/Cloudera-NL2SQL.git
     is_prototype: true
+  - title: Data Assistant V2
+    label: data-assistant-v2
+    short_description: 정형 데이터와 문서, 이미지를 함께 찾아 근거와 답하는 한국어 챗봇
+    long_description: >-
+      Cloudera AI Inference 의 LLM 과 MCP 도구로 Impala, Atlas, Ranger, OpenSearch 를 조회합니다. 질문한 사람의 Knox 토큰이나 Kerberos 티켓으로 조회하므로 Ranger 권한이 그대로 적용됩니다.
+    image_path: https://raw.githubusercontent.com/violetamineral/Cloudera-Ontology/main/data-assistant-card.svg
+    tags:
+      - LLM
+      - MCP
+      - OpenSearch
+    git_url: https://github.com/violetamineral/Cloudera-NL2SQL-V2.git
+    is_prototype: true
   - title: Cloudera Ontology Manager
     label: ontology-manager
     short_description: Iceberg 적재부터 Atlas 온톨로지, Ranger 권한, 그래프까지 한 화면에서
