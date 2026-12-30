@@ -2,9 +2,13 @@ name: Korean Data Tools
 entries:
   - title: Data Assistant
     label: data-assistant
-    short_description: 자연어로 질문하면 Impala, Atlas, Ranger 를 조회해 답하는 한국어 챗봇
+    short_description: 자연어로 질문하면 Impala, Atlas, Ranger 를 조회해 답하는 챗봇 / Ask in plain language and get answers from Impala, Atlas and Ranger
     long_description: >-
       Cloudera AI Inference 의 LLM 과 MCP 도구로 데이터를 조회해 표와 차트로 답합니다. 질문한 사람의 Knox 토큰으로 조회하므로 Ranger 권한이 그대로 적용됩니다.
+      화면 언어는 브라우저 언어에 따라 달라집니다. 한국어 브라우저는 한국어, 그 밖의 언어는 영어로 보이며 앱에서 바꿀 수 있습니다.
+
+      Uses an LLM on Cloudera AI Inference and MCP tools to query your data and answer with tables and charts. Queries run with the Knox token of the person asking, so Ranger permissions still apply.
+      The app follows your browser language: Korean for Korean browsers, English for all others. You can change it in the app.
     image_path: https://raw.githubusercontent.com/violetamineral/Cloudera-Ontology/main/data-assistant-card.svg
     tags:
       - LLM
@@ -14,9 +18,13 @@ entries:
     is_prototype: true
   - title: Data Assistant V2
     label: data-assistant-v2
-    short_description: 정형 데이터와 문서, 이미지를 함께 찾아 근거와 답하는 한국어 챗봇
+    short_description: 정형 데이터와 문서, 이미지를 함께 찾아 근거와 답하는 챗봇 / Chatbot that searches tables, documents and images and answers with sources
     long_description: >-
       Cloudera AI Inference 의 LLM 과 MCP 도구로 Impala, Atlas, Ranger, OpenSearch 를 조회합니다. 질문한 사람의 Knox 토큰이나 Kerberos 티켓으로 조회하므로 Ranger 권한이 그대로 적용됩니다.
+      화면 언어는 브라우저 언어에 따라 달라집니다. 한국어 브라우저는 한국어, 그 밖의 언어는 영어로 보이며 앱에서 바꿀 수 있습니다.
+
+      Uses an LLM on Cloudera AI Inference and MCP tools to query Impala, Atlas, Ranger and OpenSearch. Queries run with the Knox token or Kerberos ticket of the person asking, so Ranger permissions still apply.
+      The app follows your browser language: Korean for Korean browsers, English for all others. You can change it in the app.
     image_path: https://raw.githubusercontent.com/violetamineral/Cloudera-Ontology/main/data-assistant-card.svg
     tags:
       - LLM
@@ -26,9 +34,13 @@ entries:
     is_prototype: true
   - title: Cloudera Ontology Manager
     label: ontology-manager
-    short_description: Iceberg 적재부터 Atlas 온톨로지, Ranger 권한, 그래프까지 한 화면에서
+    short_description: Iceberg 적재부터 Atlas 온톨로지, Ranger 권한, 그래프까지 한 화면에서 / Iceberg loading, Atlas ontology, Ranger policies and graph in one app
     long_description: >-
-      데이터와 DDL 을 Iceberg 테이블로 적재하고, 업무지시서를 Atlas 분류·용어·관계로 매핑해 Ranger 태그 정책을 적용하고 그래프로 확인합니다.
+      데이터와 DDL 을 Iceberg 테이블로 적재하고, 업무지시서를 Atlas 분류·용어·관계로 매핑해 Ranger 태그 정책을 적용하고 그래프로 확인합니다. 문서와 이미지도 볼 수 있는 역할과 함께 저장합니다.
+      화면 언어는 브라우저 언어에 따라 달라집니다. 한국어 브라우저는 한국어, 그 밖의 언어는 영어로 보이며 앱에서 바꿀 수 있습니다.
+
+      Loads data and DDL into Iceberg tables, maps business documents to Atlas classifications, terms and relationships, applies Ranger tag policies and shows them as a graph. Also stores documents and images with the roles that can see them.
+      The app follows your browser language: Korean for Korean browsers, English for all others. You can change it in the app.
     image_path: https://raw.githubusercontent.com/violetamineral/Cloudera-Ontology/main/ontology-manager-card.svg
     tags:
       - Atlas
